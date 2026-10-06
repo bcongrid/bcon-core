@@ -243,6 +243,7 @@ static fdb_err_t read_sector_info(fdb_tsdb_t db, uint32_t addr, tsdb_sec_info_t 
 {
     fdb_err_t result = FDB_NO_ERR;
     struct sector_hdr_data sec_hdr;
+    bool need_end = false;  /* bcon-Patch A15 */
 
     FDB_ASSERT(sector);
 
@@ -269,15 +270,18 @@ static fdb_err_t read_sector_info(fdb_tsdb_t db, uint32_t addr, tsdb_sec_info_t 
         memcpy(&sector->end_time, sec_hdr.end_info[1].time, sizeof(fdb_time_t));
         memcpy(&sector->end_idx, sec_hdr.end_info[1].index, sizeof(uint32_t));
     } else if (sector->end_info_stat[0] == FDB_TSL_PRE_WRITE && sector->end_info_stat[1] == FDB_TSL_PRE_WRITE) {
-        //TODO There is no valid end node info on this sector, need impl fast query this sector by fdb_tsl_iter_by_time
-        FDB_ASSERT(0);
+        /* bcon-Patch A15: kein FDB_ASSERT (Stromausfall zweimal beim Schreiben des Endeintrags wuerde den
+         * Chip in eine Neustart-Schleife schicken). Das Ende wird unten durch Durchlaufen bestimmt. */
+        need_end = true;
+        sector->end_time = 0;
+        sector->end_idx = sector->addr + SECTOR_HDR_DATA_SIZE;
     }
     /* traversal all TSL and calculate the remain space size */
     sector->empty_idx = sector->addr + SECTOR_HDR_DATA_SIZE;
     sector->empty_data = sector->addr + db_sec_size(db);
     /* the TSL's data is saved from sector bottom, and the TSL's index saved from the sector top */
     sector->remain = sector->empty_data - sector->empty_idx;
-    if (sector->status == FDB_SECTOR_STORE_USING && traversal) {
+    if ((sector->status == FDB_SECTOR_STORE_USING && traversal) || need_end) {
         struct fdb_tsl tsl;
 
         tsl.addr.index = sector->empty_idx;
@@ -870,10 +874,17 @@ static bool check_sec_hdr_cb(tsdb_sec_info_t sector, void *arg1, void *arg2)
     fdb_tsdb_t db = arg->db;
 
     if (!sector->check_ok) {
-        FDB_INFO("Sector (0x%08" PRIX32 ") header info is incorrect.\n", sector->addr);
-        (arg->check_failed) = true;
-        return true;
-    } else if (sector->status == FDB_SECTOR_STORE_USING) {
+        /* bcon-Patch A15: Ein Sektor ohne gueltige Kennung entsteht, wenn der Strom beim Sektorwechsel
+         * (Rollover) zwischen Loeschen und Kennung ausfaellt. Original: ganze TSDB formatieren (alle Daten
+         * weg). Hier: nur diesen Sektor neu formatieren; er ist ohnehin der naechste zu beschreibende. */
+        FDB_INFO("Sector (0x%08" PRIX32 ") header info is incorrect, formatting this sector only.\n", sector->addr);
+        if (format_sector(db, sector->addr) != FDB_NO_ERR ||
+            read_sector_info(db, sector->addr, sector, false) != FDB_NO_ERR) {
+            (arg->check_failed) = true;
+            return true;
+        }
+    }
+    if (sector->status == FDB_SECTOR_STORE_USING) {
         if (db->cur_sec.addr == FDB_DATA_UNUSED) {
             memcpy(&db->cur_sec, sector, sizeof(struct tsdb_sec_info));
         } else {
