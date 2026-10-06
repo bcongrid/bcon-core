@@ -1,0 +1,12 @@
+{
+  "name": "bcon_core",
+  "version": "0.1.0",
+  "description": "Gemeinsamer Kern der bcon-Projekte: Datenablage auf FlashDB (TopicLog, Kv, FpTable), JSON-Leser json_lite",
+  "license": "Apache-2.0",
+  "platforms": "*",
+  "build": {
+    "includeDir": "src",
+    "srcDir": "src",
+    "flags": ["-Isrc/flashdb"]
+  }
+}
