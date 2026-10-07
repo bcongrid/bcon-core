@@ -20,6 +20,14 @@ namespace bcon {
 
 bool store_init();  // FAL einmal einrichten (Geraet); am PC ohne Wirkung
 
+// Belegung eines Bereichs in Byte. Zeitreihe: Spanne vom aeltesten bis zum aktuellen Sektor
+// (wrapped = schon uebergelaufen, dann immer fast voll). KV: gueltige Eintraege inkl. Kopf;
+// total ohne den Sektor, den die Speicherbereinigung frei halten muss.
+struct Usage {
+  uint32_t used = 0, total = 0;
+  bool wrapped = false;
+};
+
 class TopicLog {
  public:
   // name: Name der Datenbank; where: FAL-Bereich (Geraet) bzw. Verzeichnis (PC).
@@ -42,6 +50,7 @@ class TopicLog {
   size_t count(uint32_t from, uint32_t to) const;  // nicht geloeschte in [from, to]
   bool mark_deleted(uint32_t num);
   size_t capacity() const;  // hoechstens so viele Eintraege der Groesse max_blob
+  Usage usage() const;
 
   fdb_tsdb_t raw() { return &db_; }
 
@@ -67,6 +76,7 @@ class Kv {
   // Alle Schluessel mit Praefix; je Eintrag die ersten cap Byte des Werts in buf. cb true = Abbruch.
   using Cb = bool (*)(const char* key, const uint8_t* val, size_t n, size_t full_len, void* arg);
   void each(const char* prefix, uint8_t* buf, size_t cap, Cb cb, void* arg) const;
+  Usage usage() const;  // durchlaeuft alle Eintraege (128 KB: einige 10 ms)
 
   fdb_kvdb_t raw() { return &db_; }
 

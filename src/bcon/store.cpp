@@ -180,6 +180,19 @@ bool TopicLog::mark_deleted(uint32_t num) {
   return ok;
 }
 
+Usage TopicLog::usage() const {
+  Usage u;
+  if (!open_) return u;
+  uint32_t sec = db_.parent.sec_size, max = db_.parent.max_size;
+  if (!sec || !max) return u;
+  u.total = max;
+  uint32_t span = (db_.cur_sec.addr + max - db_.parent.oldest_addr) % max;
+  uint32_t cur = db_.cur_sec.remain < sec ? sec - static_cast<uint32_t>(db_.cur_sec.remain) : 0;
+  u.used = span + cur;
+  u.wrapped = db_.parent.oldest_addr != 0;
+  return u;
+}
+
 size_t TopicLog::capacity() const { return open_ ? fdb_tsl_max_blob_count(const_cast<fdb_tsdb_t>(&db_)) : 0; }
 
 // ---------------------------------------------------------------- Kv
@@ -229,6 +242,18 @@ bool Kv::set(const char* key, const void* v, size_t n) {
 }
 
 bool Kv::del(const char* key) { return open_ && fdb_kv_del(&db_, key) == FDB_NO_ERR; }
+
+Usage Kv::usage() const {
+  Usage u;
+  if (!open_) return u;
+  fdb_kvdb_t db = const_cast<fdb_kvdb_t>(&db_);
+  uint32_t sec = db->parent.sec_size, max = db->parent.max_size;
+  u.total = max > sec ? max - sec : max;
+  struct fdb_kv_iterator itr;
+  fdb_kv_iterator_init(db, &itr);
+  while (fdb_kv_iterate(db, &itr)) u.used += itr.curr_kv.len;
+  return u;
+}
 
 void Kv::each(const char* prefix, uint8_t* buf, size_t cap, Cb cb, void* arg) const {
   if (!open_) return;
