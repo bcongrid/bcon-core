@@ -19,7 +19,7 @@ extern "C" void* esp_mbedtls_mem_calloc(size_t n, size_t size) {
   if (p) {
     g_cur += heap_caps_get_allocated_size(p);
     if (g_cur > g_peak) g_peak = g_cur;
-    ++g_count;
+    g_count = g_count + 1;
   }
   size_t f = heap_caps_get_free_size(kCaps);
   if (f < g_min_free) g_min_free = f;
