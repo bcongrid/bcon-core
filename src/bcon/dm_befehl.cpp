@@ -78,7 +78,6 @@ const char* const kLoesch[] = {"x", "l\xC3\xB6sch", "l\xC3\xB6schen", "loesch", 
                                "del", "delete", "rm", nullptr};
 const char* const kHilfe[] = {"hilfe", "help", "h", nullptr};
 const char* const kAlle[] = {"alle", "all", nullptr};
-const char* const kAus[] = {"aus", "off", "stop", nullptr};
 const char* const kThemen[] = {"themen", "topics", "liste", nullptr};
 
 // "#t Rest" bzw. "# t Rest" (Autokorrektur setzt gern ein Leerzeichen): Thema abtrennen.
@@ -107,6 +106,51 @@ uint32_t vor(char* rest) {
   if (*p) return 0;
   return zahl_wort(z);
 }
+
+bool name_ende(char c) { return !c || leer(c) || c == ',' || c == ';' || c == ':' || c == '?' || c == '!'; }
+
+// Empfaenger aufnehmen (ohne Doppelte, Gross/Klein egal); mehr als kMaxEmpf -> zu_viele.
+// false, wenn w kein Name ist (leer, zu lang, nur Ziffern wie in "@ 10 Uhr").
+bool empf_dazu(Befehl& b, const char* w, size_t n) {
+  while (n && w[n - 1] == '.') --n;  // "@anna." am Satzende; "anna@bcon-b0b1.DE10115" bleibt ganz
+  if (!n || n >= kEmpfLaenge) return false;
+  bool nur_ziffern = true;
+  for (size_t i = 0; i < n; ++i) nur_ziffern &= w[i] >= '0' && w[i] <= '9';
+  if (nur_ziffern) return false;
+  for (size_t i = 0; i < b.n_empf; ++i) {
+    const char* e = b.empf[i];
+    size_t k = 0;
+    while (k < n && e[k] && klein(e[k]) == klein(w[k])) ++k;
+    if (k == n && !e[k]) return true;
+  }
+  if (b.n_empf >= kMaxEmpf) {
+    b.zu_viele = true;
+    return true;
+  }
+  memcpy(b.empf[b.n_empf], w, n);
+  b.empf[b.n_empf][n] = 0;
+  ++b.n_empf;
+  return true;
+}
+
+// Alle @ am Wortanfang im Text als Empfaenger sammeln, der Text bleibt unveraendert (Konzept §14).
+// Liefert true, wenn mindestens ein @-Name gefunden wurde.
+bool empf_im_text(Befehl& b, const char* s) {
+  bool gefunden = false;
+  for (const char* p = s; *p; ++p) {
+    if (*p != '@' || (p > s && !leer(p[-1]) && p[-1] != '(')) continue;
+    const char* q = p + 1;
+    while (*q == ' ') ++q;  // "@ maik" gilt wie "@maik"
+    const char* w = q;
+    if (*q == '!') ++q;  // @!0000b0b1 (Knoten-ID aus der @-Liste der App)
+    while (!name_ende(*q)) ++q;
+    gefunden |= empf_dazu(b, w, static_cast<size_t>(q - w));
+    p = q - 1;
+  }
+  return gefunden;
+}
+
+Befehl wortbefehl(char* s);
 
 }  // namespace
 
@@ -143,9 +187,21 @@ Befehl zerlegen(char* eingabe) {
       b.name = w;
       return b;
     }
+    while (n && (w[n - 1] == '?' || w[n - 1] == '!')) w[--n] = 0;  // "@anna? kommst du"
     b.art = Art::Mail;
     b.name = w;
+    empf_dazu(b, w, n);
+    // weitere Empfaenger vorn: "@anna @ben Text"
+    while (*s == '@') {
+      ++s;
+      while (*s == ' ') ++s;
+      char* w2 = wort(&s);
+      size_t n2 = strlen(w2);
+      while (n2 && (w2[n2 - 1] == ',' || w2[n2 - 1] == ':' || w2[n2 - 1] == ';' || w2[n2 - 1] == '?')) w2[--n2] = 0;
+      empf_dazu(b, w2, n2);
+    }
     b.text = s;
+    empf_im_text(b, s);  // "@anna Treffen um 10 @ben kommt auch"
     return b;
   }
 
@@ -197,7 +253,29 @@ Befehl zerlegen(char* eingabe) {
     return b;
   }
 
-  // Befehlswort
+  // Befehlswort; ohne Befehl, aber mit @-Namen im Text: Mail an diese (Konzept §14, "jedes @ ist Empfaenger")
+  char kopie[256];
+  bool mit_at = false;
+  {
+    Befehl probe;
+    mit_at = empf_im_text(probe, s) && strlen(s) < sizeof kopie;
+  }
+  if (mit_at) memcpy(kopie, s, strlen(s) + 1);
+  b = wortbefehl(s);
+  if (b.art == Art::Unbekannt && mit_at) {
+    memcpy(s, kopie, strlen(kopie) + 1);  // wortbefehl hat Trennstellen gesetzt
+    b = Befehl{};
+    b.art = Art::Mail;
+    b.text = s;
+    empf_im_text(b, s);
+  }
+  return b;
+}
+
+namespace {
+
+Befehl wortbefehl(char* s) {
+  Befehl b;
   char* rest = s;
   char* w = wort(&rest);
   ohne_satzzeichen(w);
@@ -267,23 +345,6 @@ Befehl zerlegen(char* eingabe) {
     b.art = Art::ThemenListe;
     return b;
   }
-  if (!strcmp(w, "abo") || !strcmp(w, "abos")) {
-    b.art = Art::Abo;
-    if (*rest && *rest != '#') {
-      char* save = rest;
-      char* a = wort(&rest);
-      ohne_satzzeichen(a);
-      klein_utf8(a);
-      if (eines(a, kAus)) b.art = Art::AboAus;
-      else rest = save;  // "abo markt" ohne # gilt auch
-      if (rest != save && !*rest) {  // "abo aus" ohne Thema
-        b.name = "";
-        return b;
-      }
-    }
-    if (*rest) b.name = thema(&rest);
-    return b;
-  }
   if (eines(w, kHilfe)) {
     ohne_satzzeichen(rest);
     klein_utf8(rest);
@@ -338,6 +399,8 @@ Befehl zerlegen(char* eingabe) {
   return b;
 }
 
+}  // namespace
+
 unsigned abstand(const char* a, const char* b, unsigned max) {
   size_t na = strlen(a), nb = strlen(b);
   if (na > 31 || nb > 31) return max + 1;
@@ -364,7 +427,7 @@ unsigned abstand(const char* a, const char* b, unsigned max) {
 const char* art_name(Art a) {
   static const char* const k[] = {"Leer",         "Mail",          "MailListe",    "MailLesen",   "MailAntwort",
                                   "MailLoeschen", "ThemenListe",   "ThemaNeueste", "ThemaLesen",  "ThemaSchreiben",
-                                  "ThemaAntwort", "ThemaLoeschen", "Abo",          "AboAus",      "Lage",
+                                  "ThemaAntwort", "ThemaLoeschen", "Lage",
                                   "Hilfe",        "Still",         "Laut",         "Info",        "Sprache",
                                   "Regeln",       "Datenschutz",   "Ping",         "Betreiber",   "Unbekannt",
                                   "Wer",          "Gesehen",       "Nah",          "Unsichtbar",  "Sichtbar"};

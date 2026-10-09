@@ -116,19 +116,56 @@ void test_themen() {
   TEST_ASSERT_EQUAL_STRING("markt", b.name);
 }
 
-void test_abo() {
-  Befehl b = z("abo #markt");
-  ART(Art::Abo, b);
-  TEST_ASSERT_EQUAL_STRING("markt", b.name);
-  b = z("abo markt");
-  ART(Art::Abo, b);
-  TEST_ASSERT_EQUAL_STRING("markt", b.name);
-  b = z("abo aus #markt");
-  ART(Art::AboAus, b);
-  TEST_ASSERT_EQUAL_STRING("markt", b.name);
-  b = z("abo");
-  ART(Art::Abo, b);
-  TEST_ASSERT_EQUAL_STRING("", b.name);
+void test_abo_weg() {  // Konzept §12: kein abo per DM
+  ART(Art::Unbekannt, z("abo #markt"));
+  ART(Art::Unbekannt, z("abo"));
+}
+
+void test_at_regel() {  // Konzept §14: jedes @ ist Empfaenger, hoechstens 3
+  Befehl b = z("@anna komme morgen");
+  TEST_ASSERT_EQUAL_UINT8(1, b.n_empf);
+  TEST_ASSERT_EQUAL_STRING("anna", b.empf[0]);
+  b = z("Hallo morgen treffen @maik komm auch @rolf sei p\xC3\xBCnktlich");
+  ART(Art::Mail, b);
+  TEST_ASSERT_EQUAL_UINT8(2, b.n_empf);
+  TEST_ASSERT_EQUAL_STRING("maik", b.empf[0]);
+  TEST_ASSERT_EQUAL_STRING("rolf", b.empf[1]);
+  TEST_ASSERT_EQUAL_STRING("Hallo morgen treffen @maik komm auch @rolf sei p\xC3\xBCnktlich", b.text);
+  TEST_ASSERT_FALSE(b.zu_viele);
+  b = z("@anna @ben Treffen um 10");
+  TEST_ASSERT_EQUAL_UINT8(2, b.n_empf);
+  TEST_ASSERT_EQUAL_STRING("ben", b.empf[1]);
+  TEST_ASSERT_EQUAL_STRING("Treffen um 10", b.text);
+  b = z("@anna Treffen @ben, @Anna und @ carl.");  // Doppelte zaehlen nicht, "@ carl" = "@carl"
+  TEST_ASSERT_EQUAL_UINT8(3, b.n_empf);
+  TEST_ASSERT_EQUAL_STRING("carl", b.empf[2]);
+  TEST_ASSERT_FALSE(b.zu_viele);
+  b = z("@a hi @b @c @d");
+  TEST_ASSERT_TRUE(b.zu_viele);
+  b = z("Gruss an @!0000b0b1 morgen");
+  ART(Art::Mail, b);
+  TEST_ASSERT_EQUAL_STRING("!0000b0b1", b.empf[0]);
+  b = z("@!0000b0b1 hallo");
+  TEST_ASSERT_EQUAL_STRING("!0000b0b1", b.name);
+  b = z("@anna? kommst du");
+  TEST_ASSERT_EQUAL_STRING("anna", b.empf[0]);
+  b = z("treffen @ 10 uhr");  // Zahl ist keine Person
+  ART(Art::Unbekannt, b);
+  b = z("mail an anna@bcon-b0b1");  // @ mitten im Wort: kein Empfaenger
+  ART(Art::Unbekannt, b);
+  b = z("@anna@bcon-b0b1.DE10115 hallo");
+  TEST_ASSERT_EQUAL_STRING("anna@bcon-b0b1.DE10115", b.empf[0]);
+  // In Befehlen bleibt @ Text
+  b = z("#markt biete Rad @anna");
+  ART(Art::ThemaSchreiben, b);
+  TEST_ASSERT_EQUAL_UINT8(0, b.n_empf);
+  b = z("a 14 ok @ben");
+  ART(Art::MailAntwort, b);
+  TEST_ASSERT_EQUAL_STRING("ok @ben", b.text);
+  b = z("m bla @ben");  // kein Befehl -> Mail an ben, Text unveraendert
+  ART(Art::Mail, b);
+  TEST_ASSERT_EQUAL_STRING("m bla @ben", b.text);
+  ART(Art::Unbekannt, z("hallo wie gehts"));  // ohne @ keine Mail
 }
 
 void test_allgemein() {
@@ -196,7 +233,8 @@ int main() {
   RUN_TEST(test_mail_liste_lesen);
   RUN_TEST(test_mail_antwort_loeschen);
   RUN_TEST(test_themen);
-  RUN_TEST(test_abo);
+  RUN_TEST(test_abo_weg);
+  RUN_TEST(test_at_regel);
   RUN_TEST(test_allgemein);
   RUN_TEST(test_betreiber);
   RUN_TEST(test_unbekannt);
