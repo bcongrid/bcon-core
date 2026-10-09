@@ -1,12 +1,19 @@
 {
   "name": "bcon_core",
   "version": "0.1.0",
-  "description": "Gemeinsamer Kern der bcon-Projekte: Datenablage auf FlashDB (TopicLog, Kv, FpTable), JSON-Leser json_lite",
+  "description": "Gemeinsamer Kern der bcon-Projekte: Datenablage auf FlashDB (TopicLog, Kv, FpTable), JSON-Leser json_lite, DM-Zerleger, BIP-340-Schnorr (libsecp256k1)",
   "license": "Apache-2.0",
   "platforms": "*",
   "build": {
     "includeDir": "src",
     "srcDir": "src",
-    "flags": ["-Isrc/flashdb"]
+    "flags": [
+      "-Isrc/flashdb",
+      "-DENABLE_MODULE_SCHNORRSIG=1",
+      "-DENABLE_MODULE_EXTRAKEYS=1",
+      "-DECMULT_WINDOW_SIZE=8",
+      "-DECMULT_GEN_KB=22",
+      "-Wno-unused-function"
+    ]
   }
 }

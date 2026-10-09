@@ -1,6 +1,7 @@
 # Changelog bcon-core
 
 ## unveroeffentlicht
+- `schnorr`: BIP-340 pruefen/signieren mit libsecp256k1 v0.6.0 (MIT, `src/secp256k1`, nur schnorrsig/extrakeys, Fenster 8, Generator 22 kB; `precomputed_ecmult.c` unveraendert mit allen Fenstergroessen, uebersetzt wird nur Fenster 8). C3: ca. 18 ms je Pruefung statt ca. 390 ms mit mbedtls (R1a). Test `test_schnorr` (BIP-340-Vektoren 0/1, Manipulation).
 - `wifi_sta`: WLAN-Station mit drei Zugaengen, Suche nach Signalstaerke, Probe, Rueckfall-Hotspot (aus bcon-mbs wifi_mgr, AUFTRAG_Relay-C3_Bauplan R0.2); neu: Modem-Sleep aus als Option, Kanal abfragen und `kanal_neu()` bei Kanalwechsel (Kanal folgen). Genutzt von bcon-mbs (Station) und env relay.
 - `dm_befehl`: Zerleger fuer die DM-Bedienung (@ # !, m/a/x, Themen, Abo, ?, still/laut, info, sprache), ohne Zustand und ohne Arduino; `abstand()` fuer "Meintest du ...?". Gemeinsam fuer station und mesh-Mailbox (KONZEPT_Ein-Ausgabe_DM-Bedienung_2026-10-09). Test `test_dm`.
 
