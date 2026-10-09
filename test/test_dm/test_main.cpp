@@ -148,6 +148,18 @@ void test_allgemein() {
   ART(Art::Sprache, b);
   TEST_ASSERT_EQUAL_STRING("en", b.name);
   ART(Art::Ping, z("ping"));
+  ART(Art::Wer, z("@"));
+  b = z("@anna?");
+  ART(Art::Gesehen, b);
+  TEST_ASSERT_EQUAL_STRING("anna", b.name);
+  b = z("@anna? kommst du");  // mit Text bleibt es Mail
+  ART(Art::Mail, b);
+  b = z("@op Bitte Eintrag 12 loeschen");
+  ART(Art::Mail, b);
+  TEST_ASSERT_EQUAL_STRING("op", b.name);
+  ART(Art::Nah, z("Nah"));
+  ART(Art::Unsichtbar, z("unsichtbar"));
+  ART(Art::Sichtbar, z("Sichtbar."));
   ART(Art::Regeln, z("Regeln"));
 }
 

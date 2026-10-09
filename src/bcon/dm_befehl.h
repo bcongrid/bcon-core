@@ -5,6 +5,7 @@
 //   a 14 Text         Antwort       x 14                               Mail loeschen
 //   # | #t | #t vor 9 | #t 12 | #t Text | a #t 12 Text | x #t 12       Themen
 //   abo #t | abo aus #t | ? | ? mail | still | laut | info | sprache en | !befehl Rest
+//   @ (wer war da) | @name? (zuletzt da) | nah | unsichtbar | sichtbar | @op Text (Mail an den Betreiber)
 //
 // Gross/Klein egal, Satzzeichen hinter Befehlen egal, lange und englische Formen gelten mit.
 // Namen und Texte zeigen in den (veraenderten) Eingabepuffer.
@@ -41,6 +42,12 @@ enum class Art : uint8_t {
   Ping,           // Zusatz: ping (Empfang pruefen)
   Betreiber,      // !wort Rest (name = wort, klein)
   Unbekannt,      // kein Befehl: Hinweis hoechstens alle 10 min
+  // b:con-Zusaetze (Nutzerin 09.10. abends): ueber @ und wenige Woerter statt WER/GESEHEN?/BBS?/HEARING?
+  Wer,            // @ allein: wer war heute da
+  Gesehen,        // @name? : wann war name zuletzt da (name ohne ?)
+  Nah,            // nah: Stationen und direkt gehoerte Knoten in der Naehe
+  Unsichtbar,     // bei @ und @name? nicht erscheinen
+  Sichtbar,
 };
 
 struct Befehl {

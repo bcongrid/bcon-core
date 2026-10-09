@@ -133,6 +133,16 @@ Befehl zerlegen(char* eingabe) {
     char* w = wort(&s);
     size_t n = strlen(w);
     while (n && (w[n - 1] == ',' || w[n - 1] == ':' || w[n - 1] == ';')) w[--n] = 0;
+    if (!n && !*s) {  // "@" allein: wer war heute da (wie "#" = Themenliste)
+      b.art = Art::Wer;
+      return b;
+    }
+    if (n > 1 && w[n - 1] == '?' && !*s) {  // "@anna?": wann war anna zuletzt da
+      while (n && w[n - 1] == '?') w[--n] = 0;
+      b.art = Art::Gesehen;
+      b.name = w;
+      return b;
+    }
     b.art = Art::Mail;
     b.name = w;
     b.text = s;
@@ -312,6 +322,18 @@ Befehl zerlegen(char* eingabe) {
     b.art = Art::Ping;
     return b;
   }
+  if (!strcmp(w, "nah") || !strcmp(w, "near")) {
+    b.art = Art::Nah;
+    return b;
+  }
+  if (!strcmp(w, "unsichtbar") || !strcmp(w, "invisible")) {
+    b.art = Art::Unsichtbar;
+    return b;
+  }
+  if (!strcmp(w, "sichtbar") || !strcmp(w, "visible")) {
+    b.art = Art::Sichtbar;
+    return b;
+  }
   b.art = Art::Unbekannt;
   return b;
 }
@@ -344,7 +366,8 @@ const char* art_name(Art a) {
                                   "MailLoeschen", "ThemenListe",   "ThemaNeueste", "ThemaLesen",  "ThemaSchreiben",
                                   "ThemaAntwort", "ThemaLoeschen", "Abo",          "AboAus",      "Lage",
                                   "Hilfe",        "Still",         "Laut",         "Info",        "Sprache",
-                                  "Regeln",       "Datenschutz",   "Ping",         "Betreiber",   "Unbekannt"};
+                                  "Regeln",       "Datenschutz",   "Ping",         "Betreiber",   "Unbekannt",
+                                  "Wer",          "Gesehen",       "Nah",          "Unsichtbar",  "Sichtbar"};
   size_t i = static_cast<size_t>(a);
   return i < sizeof k / sizeof k[0] ? k[i] : "?";
 }
