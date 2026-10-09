@@ -82,6 +82,10 @@ void test_mail_antwort_loeschen() {
 void test_themen() {
   ART(Art::ThemenListe, z("#"));
   ART(Art::ThemenListe, z("# "));
+  ART(Art::ThemenListe, z("# Themen"));  // so steht es in den Hinweisen (Fund am Handy)
+  ART(Art::ThemenListe, z("#themen"));
+  ART(Art::ThemenListe, z("Themen"));
+  ART(Art::ThemaSchreiben, z("#themen gibt es hier"));  // mit Text bleibt es ein Eintrag (Thema unbekannt)
   Befehl b = z("#Markt");
   ART(Art::ThemaNeueste, b);
   TEST_ASSERT_EQUAL_STRING("markt", b.name);

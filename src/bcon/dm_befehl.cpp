@@ -79,6 +79,7 @@ const char* const kLoesch[] = {"x", "l\xC3\xB6sch", "l\xC3\xB6schen", "loesch", 
 const char* const kHilfe[] = {"hilfe", "help", "h", nullptr};
 const char* const kAlle[] = {"alle", "all", nullptr};
 const char* const kAus[] = {"aus", "off", "stop", nullptr};
+const char* const kThemen[] = {"themen", "topics", "liste", nullptr};
 
 // "#t Rest" bzw. "# t Rest" (Autokorrektur setzt gern ein Leerzeichen): Thema abtrennen.
 char* thema(char** s) {
@@ -147,6 +148,12 @@ Befehl zerlegen(char* eingabe) {
     }
     char* rest = s;
     b.name = thema(&rest);
+    // "# Themen" steht so in den Hinweisen (Gruss, ?): Themenliste, kein Thema "themen" (Fund 09.10. am Handy)
+    if (!*rest && eines(b.name, kThemen)) {
+      b.art = Art::ThemenListe;
+      b.name = "";
+      return b;
+    }
     if (!*rest) {
       b.art = Art::ThemaNeueste;
     } else if (uint32_t v = vor(rest)) {
@@ -244,6 +251,10 @@ Befehl zerlegen(char* eingabe) {
       b.art = Art::MailLoeschen;
     }
     b.nr = zahl_wort(wort(&rest));
+    return b;
+  }
+  if (eines(w, kThemen) && !*rest) {
+    b.art = Art::ThemenListe;
     return b;
   }
   if (!strcmp(w, "abo") || !strcmp(w, "abos")) {
