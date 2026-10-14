@@ -42,6 +42,28 @@ bool absender(const uint8_t* p, size_t n, uint8_t pub33[33]) {
   return true;
 }
 
+size_t echo_frage(const uint8_t txid[8], uint8_t out[kEchoFrage]) {
+  out[0] = 'b', out[1] = 'E', out[2] = 1;
+  memcpy(out + 3, txid, 8);
+  return kEchoFrage;
+}
+
+size_t echo_antwort(const Ort& von, const uint8_t* in, size_t n, uint8_t out[kEchoAntwort]) {
+  if (n != kEchoFrage || in[0] != 'b' || in[1] != 'E' || in[2] != 1 || !von.gueltig()) return 0;
+  out[0] = 'b', out[1] = 'E', out[2] = 2;
+  memcpy(out + 3, in + 3, 8);
+  ort_schreiben(von, out + 11);
+  return kEchoAntwort;
+}
+
+bool echo_lesen(const uint8_t* in, size_t n, const uint8_t txid[8], Ort& beobachtet) {
+  if (n != kEchoAntwort || in[0] != 'b' || in[1] != 'E' || in[2] != 2 || memcmp(in + 3, txid, 8) != 0) return false;
+  Ort o = ort_lesen(in + 11);
+  if (!o.gueltig()) return false;
+  beobachtet = o;
+  return true;
+}
+
 bool Weg::beginnen(const uint8_t s_priv[32], const uint8_t partner_pub33[33], const Rueckrufe& r) {
   *this = Weg{};
   if (!r.senden || !r.zufall) return false;

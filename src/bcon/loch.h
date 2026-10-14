@@ -47,6 +47,16 @@ enum class Zustand : uint8_t { Relay, Suche, Direkt };
 // Absender (33 B) eines empfangenen Pakets, um den passenden Weg zu finden. false: kein loch-Paket.
 bool absender(const uint8_t* p, size_t n, uint8_t pub33[33]);
 
+// UDP-Echo (STUN-artig, offen wie STUN): ein Relay meldet die Adresse, unter der es das Geraet sieht = der
+// oeffentliche Kandidat fuer den RUF. Frage "bE" 1 txid8 (11 B), Antwort "bE" 2 txid8 Ort19 (30 B).
+constexpr uint16_t kPort = 57001;  // b:con-UDP (Echo und Stanzen); in der FRITZ!Box als UDP freigeben
+constexpr size_t kEchoFrage = 11, kEchoAntwort = 30;
+size_t echo_frage(const uint8_t txid[8], uint8_t out[kEchoFrage]);
+// Relay: Antwort auf eine Frage bauen (0 = keine Echo-Frage). von = Absender, wie das Relay ihn sieht.
+size_t echo_antwort(const Ort& von, const uint8_t* in, size_t n, uint8_t out[kEchoAntwort]);
+// Geraet: Antwort pruefen (txid muss passen) und beobachtete Adresse lesen.
+bool echo_lesen(const uint8_t* in, size_t n, const uint8_t txid[8], Ort& beobachtet);
+
 class Weg {
  public:
   bool beginnen(const uint8_t s_priv[32], const uint8_t partner_pub33[33], const Rueckrufe& r);

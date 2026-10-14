@@ -329,8 +329,27 @@ void test_fremde_und_wiederholte_pakete() {
   TEST_ASSERT_FALSE(loch::absender(p, 10, absender));
 }
 
+void test_echo() {
+  uint8_t txid[8] = {1, 2, 3, 4, 5, 6, 7, 8}, frage[loch::kEchoFrage], antwort[loch::kEchoAntwort];
+  TEST_ASSERT_EQUAL(loch::kEchoFrage, loch::echo_frage(txid, frage));
+  Ort von = v4(80, 1, 1, 1, 40000);
+  TEST_ASSERT_EQUAL(loch::kEchoAntwort, loch::echo_antwort(von, frage, sizeof frage, antwort));
+  Ort beob;
+  TEST_ASSERT_TRUE(loch::echo_lesen(antwort, sizeof antwort, txid, beob));
+  TEST_ASSERT_TRUE(beob.gleich(von));
+  uint8_t fremd[8] = {9};
+  TEST_ASSERT_FALSE(loch::echo_lesen(antwort, sizeof antwort, fremd, beob));
+  TEST_ASSERT_EQUAL(0, loch::echo_antwort(von, antwort, sizeof antwort, antwort));  // Antwort ist keine Frage
+  TEST_ASSERT_EQUAL(0, loch::echo_antwort(Ort{}, frage, sizeof frage, antwort));
+  Ort sechs = v6(0xa, 57001);
+  loch::echo_antwort(sechs, frage, sizeof frage, antwort);
+  TEST_ASSERT_TRUE(loch::echo_lesen(antwort, sizeof antwort, txid, beob));
+  TEST_ASSERT_TRUE(beob.gleich(sechs));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_echo);
   RUN_TEST(test_cone_nat_stanzen);
   RUN_TEST(test_keepalive_mit_abgleich);
   RUN_TEST(test_wegverlust);
