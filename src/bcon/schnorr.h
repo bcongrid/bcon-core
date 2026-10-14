@@ -15,4 +15,12 @@ bool schnorr_pruefen(const uint8_t pk[32], const uint8_t msg[32], const uint8_t 
 bool schnorr_signieren(const uint8_t sk[32], const uint8_t msg[32], const uint8_t* aux32, uint8_t sig_out[64],
                        uint8_t* pk_out = nullptr);
 
+// ECDH auf secp256k1 (Modul ecdh, seit 14.10.2026) – ein Kontext, ein Baustein fuer NIP-44 und Noise/BOLT 8.
+// NIP-44: gemeinsame x-Koordinate, ungehasht; pk als x-only (32 B, gerades y). false bei ungueltigen Schluesseln.
+bool ecdh_x(const uint8_t sk[32], const uint8_t pk_xonly[32], uint8_t x_out[32]);
+// BOLT 8: SHA-256 ueber den komprimierten gemeinsamen Punkt (33 B); pk komprimiert (33 B, 02/03).
+bool ecdh_sha256(const uint8_t sk[32], const uint8_t pk33[33], uint8_t out[32]);
+// Oeffentlicher Schluessel komprimiert (33 B) zu sk. false bei ungueltigem sk.
+bool pubkey33(const uint8_t sk[32], uint8_t pk33[33]);
+
 }  // namespace bcon
