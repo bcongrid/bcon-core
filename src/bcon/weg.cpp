@@ -53,8 +53,16 @@ int g_sock = -1;
 bool g_echo_dienst = false;
 uint8_t g_priv[32], g_pub[33];
 Rueckrufe g_r;
-Partner g_p[kMaxPartner];
-Eingehend g_ein[kMaxEingehend];
+// Partner- und Anruf-Tabellen (~6 KB) erst bei Gebrauch: als globale Objekte mit Konstruktor laegen sie in jeder
+// Firmware, die bcon-core nur mitlinkt (gemessen im Relay 14.10.: +5,4 KB RAM).
+struct Tabellen {
+  Partner p[kMaxPartner];
+  Eingehend ein[kMaxEingehend];
+};
+Tabellen& T() {
+  static Tabellen t;
+  return t;
+}
 loch::Ort g_echo[2];
 uint8_t g_echo_txid[8];
 uint32_t g_echo_ms = 0, g_echo_n = 0;
@@ -110,7 +118,7 @@ void cb_erhalten(void* ctx, const uint8_t* p, size_t n) {
 
 int finden(const uint8_t pub[33]) {
   for (int i = 0; i < kMaxPartner; ++i)
-    if (g_p[i].belegt && memcmp(g_p[i].pub, pub, 33) == 0) return i;
+    if (T().p[i].belegt && memcmp(T().p[i].pub, pub, 33) == 0) return i;
   return -1;
 }
 
@@ -142,14 +150,14 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
   uint8_t t = d[2];
   if (t == 1 && n == 3 + noise::kAkt12) {  // Akt 1: wir sind Gegenstelle
     Eingehend* e = nullptr;
-    for (auto& x : g_ein)
+    for (auto& x : T().ein)
       if (x.belegt && x.von.gleich(von)) e = &x;
     if (e && memcmp(e->akt1, d + 3, noise::kAkt12) == 0) {  // Wiederholung: gleiche Antwort noch einmal
       roh_senden(von, e->akt2, sizeof e->akt2);
       return;
     }
     if (!e) {
-      for (auto& x : g_ein)
+      for (auto& x : T().ein)
         if (!x.belegt || now - x.t0 > 10000) e = &x;
       if (!e) return;  // zu viele gleichzeitige Anrufe
     }
@@ -170,7 +178,7 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
     return;
   }
   if (t == 2 && n == 3 + noise::kAkt12) {  // Akt 2: wir haben angerufen
-    for (auto& p : g_p) {
+    for (auto& p : T().p) {
       if (!p.belegt || p.ns != Ns::Wartet || !p.ort.gleich(von)) continue;
       uint8_t a3[3 + noise::kAkt3] = {'b', 'N', 3};
       if (!noise::akt2_lesen(p.hs, d + 3) || !noise::akt3_schreiben(p.hs, a3 + 3, p.s)) {
@@ -186,7 +194,7 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
     return;
   }
   if (t == 3 && n == 3 + noise::kAkt3) {  // Akt 3: Anrufer gibt sich zu erkennen
-    for (auto& e : g_ein) {
+    for (auto& e : T().ein) {
       if (!e.belegt || !e.von.gleich(von)) continue;
       noise::Sitzung s;
       uint8_t rs[33];
@@ -195,7 +203,7 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
       e.belegt = false;
       int i = ok ? finden(rs) : -1;
       if (i < 0) return;  // nicht in der Partnerliste: verwerfen
-      Partner& p = g_p[i];
+      Partner& p = T().p[i];
       p.s = s;
       p.ort = von;
       p.ns = Ns::Bereit;
@@ -209,7 +217,7 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
   if (t == 4) {  // Datagramm
     uint8_t m[kMaxNutz];
     for (int i = 0; i < kMaxPartner; ++i) {
-      Partner& p = g_p[i];
+      Partner& p = T().p[i];
       if (!p.belegt || p.ns != Ns::Bereit) continue;
       long l = noise::dg_empfangen(p.s, d + 3, n - 3, m, sizeof m);
       if (l < 0) continue;
@@ -218,7 +226,7 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
       if (g_r.empfangen) g_r.empfangen(g_r.ctx, i, m, static_cast<size_t>(l));
       return;
     }
-    for (auto& p : g_p)
+    for (auto& p : T().p)
       if (p.belegt && p.ns == Ns::Bereit) ++p.st.abgelehnt;
   }
 }
@@ -256,6 +264,7 @@ void eigene_orte(loch::Ort* o, size_t& n) {
 }  // namespace
 
 bool begin(const uint8_t s_priv[32], bool echo_dienst, const Rueckrufe& r) {
+  T();  // Tabellen jetzt anlegen
   if (!pubkey33(s_priv, g_pub)) return false;
   memcpy(g_priv, s_priv, 32);
   g_echo_dienst = echo_dienst;
@@ -283,8 +292,8 @@ int partner(const uint8_t pub33[33]) {
   int i = finden(pub33);
   if (i >= 0) return i;
   for (i = 0; i < kMaxPartner; ++i) {
-    if (g_p[i].belegt) continue;
-    Partner& p = g_p[i];
+    if (T().p[i].belegt) continue;
+    Partner& p = T().p[i];
     // Zuruecksetzen ohne Temporaerobjekt (Partner ist ~1,4 KB; siehe loch::Weg::beginnen)
     p.ns = Ns::Kein;
     p.hs_ms = p.hs_t0 = 0;
@@ -310,11 +319,11 @@ int partner(const uint8_t pub33[33]) {
 
 int partner_anzahl() {
   int n = 0;
-  for (auto& p : g_p) n += p.belegt;
+  for (auto& p : T().p) n += p.belegt;
   return n;
 }
 
-const uint8_t* partner_schluessel(int i) { return i >= 0 && i < kMaxPartner && g_p[i].belegt ? g_p[i].pub : nullptr; }
+const uint8_t* partner_schluessel(int i) { return i >= 0 && i < kMaxPartner && T().p[i].belegt ? T().p[i].pub : nullptr; }
 
 void echo_server(const loch::Ort& o) {
   if (!o.gueltig()) return;
@@ -328,30 +337,30 @@ void echo_server(const loch::Ort& o) {
 const loch::Ort* beobachtet() { return g_beob.gueltig() ? &g_beob : nullptr; }
 
 size_t ruf(int i, uint8_t* out, size_t cap) {
-  if (i < 0 || i >= kMaxPartner || !g_p[i].belegt) return 0;
+  if (i < 0 || i >= kMaxPartner || !T().p[i].belegt) return 0;
   loch::Ort o[3];
   size_t n;
   eigene_orte(o, n);
-  return g_p[i].w.ruf_bauen(millis(), o, n, out, cap);
+  return T().p[i].w.ruf_bauen(millis(), o, n, out, cap);
 }
 
 bool ruf_empfangen(const uint8_t* p, size_t n) {
   uint8_t pub[33];
   if (!loch::absender(p, n, pub)) return false;
   int i = finden(pub);
-  return i >= 0 && g_p[i].w.empfangen(loch::Ort{}, p, n, millis());
+  return i >= 0 && T().p[i].w.empfangen(loch::Ort{}, p, n, millis());
 }
 
 bool ruf_noetig(int i) {
-  if (i < 0 || i >= kMaxPartner || !g_p[i].belegt) return false;
-  bool r = g_p[i].ruf_noetig || g_p[i].w.ruf_noetig();
-  g_p[i].ruf_noetig = false;
+  if (i < 0 || i >= kMaxPartner || !T().p[i].belegt) return false;
+  bool r = T().p[i].ruf_noetig || T().p[i].w.ruf_noetig();
+  T().p[i].ruf_noetig = false;
   return r;
 }
 
 bool senden(int i, const uint8_t* m, size_t n) {
   if (i < 0 || i >= kMaxPartner || n > kMaxNutz) return false;
-  Partner& p = g_p[i];
+  Partner& p = T().p[i];
   if (!p.belegt || p.ns != Ns::Bereit) return false;
   uint8_t b[kPuffer] = {'b', 'N', 4};
   size_t l = noise::dg_senden(p.s, m, n, b + 3, sizeof b - 3);
@@ -363,8 +372,8 @@ bool senden(int i, const uint8_t* m, size_t n) {
 }
 
 Stand stand(int i) {
-  if (i < 0 || i >= kMaxPartner || !g_p[i].belegt) return Stand{};
-  Partner& p = g_p[i];
+  if (i < 0 || i >= kMaxPartner || !T().p[i].belegt) return Stand{};
+  Partner& p = T().p[i];
   p.st.weg = p.w.zustand();
   p.st.laufzeit_ms = p.w.laufzeit_ms();
   const loch::Ort* b = p.w.bester();
@@ -400,13 +409,13 @@ void loop() {
     } else if (d[1] == 'L') {
       uint8_t pub[33];
       int i = loch::absender(d, static_cast<size_t>(n), pub) ? finden(pub) : -1;
-      if (i >= 0) g_p[i].w.empfangen(von, d, static_cast<size_t>(n), now);
+      if (i >= 0) T().p[i].w.empfangen(von, d, static_cast<size_t>(n), now);
     } else if (d[1] == 'N') {
       noise_paket(von, d, static_cast<size_t>(n), now);
     }
   }
   if (now - g_echo_ms > kEchoAbstand && (g_echo[0].gueltig() || g_echo[1].gueltig())) echo_fragen(now);
-  for (auto& p : g_p) {
+  for (auto& p : T().p) {
     if (!p.belegt) continue;
     p.w.tick(now);
     bool direkt = p.w.zustand() == loch::Zustand::Direkt;
