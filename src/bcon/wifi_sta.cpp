@@ -1,4 +1,5 @@
 #include "wifi_sta.h"
+#include "zeit.h"
 
 #ifdef ESP_PLATFORM
 #include <Arduino.h>
@@ -145,7 +146,7 @@ void probe_laden() {
     g_pr.gut = p.getUInt("gut", 0);
     g_pr.frist = p.getUInt("frist", kStaProbeFrist);
     g_pr.verb_nr = g_verb_nr;
-    g_pr.off_t0 = millis() | 1;  // Frist ab Start
+    g_pr.off_t0 = bcon::stempel(millis());  // Frist ab Start
     g_pr.aktiv = true;
   }
   p.end();
@@ -170,7 +171,7 @@ void probe_uebernehmen() {
   portEXIT_CRITICAL(&g_pr_mux);
   bool up = WiFi.status() == WL_CONNECTED && g_st == St::Connected;
   g_pr.verb_nr = g_verb_nr;              // die bestehende Verbindung nutzt noch die alten Werte
-  g_pr.off_t0 = up ? 0 : millis() | 1;   // ohne Verbindung laeuft die Frist ab jetzt
+  g_pr.off_t0 = up ? 0 : bcon::stempel(millis());   // ohne Verbindung laeuft die Frist ab jetzt
   g_pr.aktiv = true;
 }
 
@@ -191,7 +192,7 @@ void probe_pruefen(bool up, uint32_t now) {
     }
     return;
   }
-  if (!g_pr.off_t0) g_pr.off_t0 = now | 1;  // Verbindung verloren: Frist beginnt neu
+  if (!g_pr.off_t0) g_pr.off_t0 = bcon::stempel(now);  // Verbindung verloren: Frist beginnt neu
   if (now - g_pr.off_t0 < g_pr.frist) return;
   uint32_t akt = g_z.zaehler ? g_z.zaehler() : g_pr.zaehler;
   if (akt != g_pr.zaehler) {
@@ -207,7 +208,7 @@ void probe_pruefen(bool up, uint32_t now) {
   if (ok) {
     Serial.printf("[wifi] Probezeit abgelaufen ohne Verbindung (%s): Rueckkehr zu Einstellung %lu, Neustart\n",
                   sta_reason(), static_cast<unsigned long>(g_pr.gut));
-    g_neustart_ms = now | 1;
+    g_neustart_ms = bcon::stempel(now);
   } else {
     Serial.println("[wifi] Probezeit abgelaufen ohne Verbindung: kein vorheriger Stand, Rueckfall-Hotspot wie bisher");
   }
@@ -224,7 +225,7 @@ void sta_begin(const StaZugaenge& z) {
   WiFi.setAutoReconnect(true);
   if (g_z.ps_aus) WiFi.setSleep(false);
   wifi_reason_track();
-  g_offline_since = millis() | 1;
+  g_offline_since = bcon::stempel(millis());
   probe_laden();
   if (g_pr.aktiv)
     Serial.printf("[wifi] Probezeit laeuft (Einstellung %lu, Frist %lu s)\n", static_cast<unsigned long>(g_pr.zaehler),
@@ -274,7 +275,7 @@ void sta_loop() {
     g_t0 = now;
     g_limit = kLostMs;
     g_ncand = g_icand = 0;
-    g_offline_since = now | 1;
+    g_offline_since = bcon::stempel(now);
     Serial.printf("[wifi] Verbindung verloren (%s)\n", sta_reason());
   }
   if (up) return;

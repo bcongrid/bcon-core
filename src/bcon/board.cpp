@@ -1,4 +1,5 @@
 #include "board.h"
+#include "zeit.h"
 
 #ifdef ESP_PLATFORM
 #include <Arduino.h>
@@ -35,7 +36,7 @@ void board_loop() {
   if (g_pin < 0 || millis() > g_window + g_hold) return;  // nur in der ersten Minute (plus Haltezeit)
   if (digitalRead(g_pin) == LOW) {
     if (!g_down) {
-      g_down = millis() | 1;
+      g_down = bcon::stempel(millis());
       Serial.printf("[board] Taste gedrueckt: %lu s halten setzt zurueck\n", (unsigned long)(g_hold / 1000));
     } else if (millis() - g_down > g_hold) {
       Serial.println("[board] Taste gehalten: Zuruecksetzen, Neustart");
