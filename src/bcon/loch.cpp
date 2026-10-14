@@ -65,7 +65,14 @@ bool echo_lesen(const uint8_t* in, size_t n, const uint8_t txid[8], Ort& beobach
 }
 
 bool Weg::beginnen(const uint8_t s_priv[32], const uint8_t partner_pub33[33], const Rueckrufe& r) {
-  *this = Weg{};
+  // Felder einzeln zuruecksetzen statt *this = Weg{}: das Temporaerobjekt (~0,5 KB) kostete Stapel genau vor der
+  // ECDH-Rechnung, die selbst viel Stapel braucht (Absturz im Loop-Task der Station, 14.10.).
+  for (auto& k : k_) k = Kand{};
+  kn_ = 0;
+  zustand_ = Zustand::Relay;
+  beob_ = Ort{};
+  ruf_aus_ = ruf_ein_ = letzter_ka_ = 0;
+  ruf_noetig_ = bereit_ = false;
   if (!r.senden || !r.zufall) return false;
   uint8_t gem[32];
   if (!pubkey33(s_priv, ich_) || !ecdh_sha256(s_priv, partner_pub33, gem)) return false;

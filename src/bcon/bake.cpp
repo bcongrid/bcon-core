@@ -166,17 +166,20 @@ bool bake_setzen(const Paket& p, bool zwingen) {
   size_t n = kodieren(p, neu, sizeof neu);
   if (!n) return false;
   if (!zwingen && n == g_ie_n && memcmp(neu, g_ie, n) == 0) return true;  // unveraendert
-  if (g_ie_n) esp_wifi_set_vendor_ie(false, WIFI_VND_IE_TYPE_BEACON, WIFI_VND_IE_ID_0, nullptr);
+  bake_aus();
   memcpy(g_ie, neu, n);
-  g_ie_n = 0;
+  // Beacon (passives Lauschen) UND Probe-Antwort: wer aktiv sucht (Handys, Windows, andere ESP), bekommt nur die
+  // Probe-Antwort zu sehen - gemessen 14.10. mit tools/bake_lesen.ps1: ohne sie war die Bake unsichtbar.
   if (esp_wifi_set_vendor_ie(true, WIFI_VND_IE_TYPE_BEACON, WIFI_VND_IE_ID_0, g_ie) != ESP_OK) return false;
   g_ie_n = n;
+  esp_wifi_set_vendor_ie(true, WIFI_VND_IE_TYPE_PROBE_RESP, WIFI_VND_IE_ID_0, g_ie);
   return true;
 }
 
 void bake_aus() {
   if (!g_ie_n) return;
   esp_wifi_set_vendor_ie(false, WIFI_VND_IE_TYPE_BEACON, WIFI_VND_IE_ID_0, nullptr);
+  esp_wifi_set_vendor_ie(false, WIFI_VND_IE_TYPE_PROBE_RESP, WIFI_VND_IE_ID_0, nullptr);
   g_ie_n = 0;
 }
 
