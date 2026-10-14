@@ -75,6 +75,19 @@ int Cfg::pick(const uint8_t* a, const uint8_t* b, size_t len) {
   return half_ = -1;
 }
 
+int Cfg::pick_older(const uint8_t* a, const uint8_t* b, size_t len, uint32_t* aelter_zaehler) {
+  uint32_t ca = 0, cb = 0;
+  if (check(a, len, ca) < 0 || check(b, len, cb) < 0) return -1;
+  int newer = cb > ca ? 1 : 0;  // wie pick(): bei gleichem Zaehler gilt a als neuer
+  int older = 1 - newer;
+  uint32_t cn = newer ? cb : ca, co = older ? cb : ca;
+  if (!decode(older ? b : a, len)) return -1;  // TLV-Kette kaputt: Inhalt bleibt (decode kopiert erst am Ende)
+  counter_ = cn;      // naechstes Schreiben liegt oberhalb beider Haelften
+  half_ = older;      // commit() schreibt in die andere, also die neuere Haelfte
+  if (aelter_zaehler) *aelter_zaehler = co;
+  return older;
+}
+
 bool Cfg::encode(uint8_t* out, size_t cap) const {
   if (cap < kCfgHalf) return false;
   memset(out, 0xff, kCfgHalf);
@@ -206,6 +219,30 @@ bool Cfg::commit() {
     half_ = target;
     valid_ = true;
   }
+  return ok;
+}
+
+bool Cfg::rueckkehr() { return rueckkehr(0xffffffffu); }
+
+bool Cfg::rueckkehr(uint32_t gut) {
+  if (!part_) return false;
+  uint8_t* buf = static_cast<uint8_t*>(malloc(2 * kCfgHalf));
+  if (!buf) return false;
+  bool ok = esp_partition_read(static_cast<const esp_partition_t*>(part_), 0, buf, 2 * kCfgHalf) == ESP_OK;
+  uint32_t co = 0;
+  // erst in eine Kopie waehlen: passt der Zaehler nicht, bleibt der aktuelle Inhalt unberuehrt
+  Cfg* t = ok ? new Cfg() : nullptr;
+  ok = t && t->pick_older(buf, buf + kCfgHalf, kCfgHalf, &co) >= 0 && (gut == 0xffffffffu || co == gut);
+  free(buf);
+  if (ok) {
+    memcpy(data_, t->data_, t->len_);
+    len_ = t->len_;
+    counter_ = t->counter_;
+    half_ = t->half_;
+    valid_ = true;
+    ok = commit();
+  }
+  delete t;
   return ok;
 }
 

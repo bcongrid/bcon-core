@@ -145,6 +145,50 @@ void test_limits() {
   TEST_ASSERT_TRUE(c.set(1, v, 10));  // ersetzen schafft Platz
 }
 
+void test_pick_older_for_rueckkehr() {
+  // A: Zaehler 7, B: Zaehler 8 -> aeltere ist A; danach Zaehler der neueren, Schreiben ergibt 9 mit A-Inhalt
+  Cfg c;
+  uint32_t co = 0;
+  TEST_ASSERT_EQUAL(0, c.pick_older(A, B, kCfgHalf, &co));
+  TEST_ASSERT_EQUAL_UINT32(7, co);
+  TEST_ASSERT_EQUAL_UINT32(8, c.counter());
+  TEST_ASSERT_TRUE(c.valid());
+  Cfg a;
+  TEST_ASSERT_TRUE(a.decode(A, kCfgHalf));
+  TEST_ASSERT_EQUAL(a.used(), c.used());
+  uint8_t out[kCfgHalf];
+  TEST_ASSERT_TRUE(c.encode(out, sizeof out));
+  Cfg d;
+  TEST_ASSERT_TRUE(d.decode(out, sizeof out));
+  TEST_ASSERT_EQUAL_UINT32(9, d.counter());
+  TEST_ASSERT_EQUAL_MEMORY(A + kCfgHeader, out + kCfgHeader, a.used());  // Daten wie A
+  // die neue Haelfte gilt danach als neuere, die andere (8) als aeltere: erneute Rueckkehr waere B
+  Cfg e;
+  TEST_ASSERT_EQUAL(0, e.pick(out, B, kCfgHalf));
+  TEST_ASSERT_EQUAL(1, e.pick_older(out, B, kCfgHalf, &co));
+  TEST_ASSERT_EQUAL_UINT32(8, co);
+  // Reihenfolge der Haelften egal
+  Cfg f;
+  TEST_ASSERT_EQUAL(1, f.pick_older(B, A, kCfgHalf));
+  TEST_ASSERT_EQUAL_UINT32(8, f.counter());
+}
+
+void test_pick_older_needs_two_valid_halves() {
+  // nur eine gueltige Haelfte (Ersteinrichtung, Flasher) -> keine Rueckkehr, Inhalt bleibt
+  Cfg c;
+  c.pick(A, B, kCfgHalf);
+  size_t before = c.used();
+  uint8_t e[kCfgHalf];
+  memset(e, 0xff, sizeof e);
+  TEST_ASSERT_EQUAL(-1, c.pick_older(e, B, kCfgHalf));
+  TEST_ASSERT_EQUAL(-1, c.pick_older(A, e, kCfgHalf));
+  TEST_ASSERT_EQUAL(-1, c.pick_older(e, e, kCfgHalf));
+  B[kCfgHeader + 3] ^= 1;  // CRC der neueren falsch
+  TEST_ASSERT_EQUAL(-1, c.pick_older(A, B, kCfgHalf));
+  TEST_ASSERT_EQUAL_UINT32(8, c.counter());
+  TEST_ASSERT_EQUAL(before, c.used());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_crc);
@@ -154,5 +198,7 @@ int main(int, char**) {
   RUN_TEST(test_truncated_tlv_rejected);
   RUN_TEST(test_set_remove_keep_unknown);
   RUN_TEST(test_limits);
+  RUN_TEST(test_pick_older_for_rueckkehr);
+  RUN_TEST(test_pick_older_needs_two_valid_halves);
   return UNITY_END();
 }

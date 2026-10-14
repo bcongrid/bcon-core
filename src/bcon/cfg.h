@@ -40,6 +40,11 @@ class Cfg {
   bool decode(const uint8_t* half, size_t len);
   // Die gueltige, neuere der beiden Haelften uebernehmen: 0 oder 1, -1 wenn keine gueltig ist.
   int pick(const uint8_t* a, const uint8_t* b, size_t len);
+  // Rueckkehr (WLAN-Probezeit, wifi_sta): die gueltige, AELTERE Haelfte uebernehmen. Nur wenn beide Haelften
+  // gueltig sind: 0 oder 1 (Index der aelteren), sonst -1 und der Inhalt bleibt unveraendert. Danach gilt
+  // counter() = Zaehler der neueren Haelfte, und commit() schreibt in die NEUERE Haelfte (Zaehler + 1): die
+  // aeltere bleibt erhalten, falls beim Schreiben der Strom ausfaellt. aelter_zaehler: Zaehler der aelteren.
+  int pick_older(const uint8_t* a, const uint8_t* b, size_t len, uint32_t* aelter_zaehler = nullptr);
   // Aktuellen Inhalt als Haelfte mit Zaehler counter() + 1 kodieren (out: kCfgHalf Byte, Rest 0xFF).
   bool encode(uint8_t* out, size_t cap) const;
 
@@ -72,6 +77,12 @@ class Cfg {
   bool commit();
   // Beide Haelften loeschen (Werkszustand). Inhalt danach leer.
   bool erase();
+  // Zum Stand vor der letzten Aenderung zurueckkehren: die aeltere gueltige Haelfte wird als neue Haelfte
+  // geschrieben (Zaehler + 1, Ziel ist die bisher neuere Haelfte). false, wenn es keine aeltere gueltige Haelfte
+  // gibt (z. B. nach der Ersteinrichtung) oder beim Schreibfehler. Mit gut: nur, wenn die aeltere Haelfte genau
+  // diesen Zaehler traegt (sonst ist sie nicht der erwartete Stand). Inhalt danach = zurueckgeholter Stand.
+  bool rueckkehr();
+  bool rueckkehr(uint32_t gut);
 #endif
 
  private:

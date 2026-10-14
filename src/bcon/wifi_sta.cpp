@@ -34,6 +34,25 @@ int g_test_prev = 0;           // >0: Probe laeuft, danach zurueck zu diesem Zug
 uint32_t g_test_t0 = 0;
 volatile int g_req_test = 0;   // Probe angefordert (anderer Task), ausgefuehrt in sta_loop
 uint8_t g_kanal = 0;
+uint32_t g_verb_nr = 0;        // Zahl der aufgebauten Verbindungen (Probe: neue Verbindung erkennen)
+uint32_t g_verb_t0 = 0;        // Beginn der aktuellen Verbindung
+
+// Probezeit mit Rueckkehr (siehe wifi_sta.h); Kopie des NVS-Eintrags "bwprobe"
+struct Probe {
+  bool geladen = false;
+  bool aktiv = false;
+  uint32_t zaehler = 0;        // gepruefter Einstellungszaehler
+  uint32_t gut = 0;            // Zaehler des Stands vor der (ersten) Aenderung
+  uint32_t frist = kStaProbeFrist;
+  uint32_t verb_nr = 0;        // g_verb_nr beim Probebeginn: erst eine spaetere Verbindung zaehlt
+  uint32_t off_t0 = 0;         // Beginn der Frist (ohne Verbindung), 0 = verbunden
+};
+Probe g_pr;
+uint32_t g_neustart_ms = 0;    // Neustart nach der Rueckkehr vorgemerkt
+// Start aus einem anderen Task (Web): Werte hier ablegen, sta_loop uebernimmt sie (g_pr nur im Haupttask aendern)
+portMUX_TYPE g_pr_mux = portMUX_INITIALIZER_UNLOCKED;
+bool g_pr_neu = false;
+uint32_t g_pr_neu_z = 0, g_pr_neu_gut = 0, g_pr_neu_frist = 0;
 
 const char* ssid(int i) { return g_z.ssid ? g_z.ssid(i) : ""; }
 const char* pass(int i) { return g_z.pass ? g_z.pass(i) : ""; }
@@ -116,6 +135,85 @@ void kanal_pruefen() {
   if (g_z.kanal_neu) g_z.kanal_neu(ch);
 }
 
+void probe_laden() {
+  if (g_pr.geladen) return;
+  g_pr.geladen = true;
+  Preferences p;
+  if (!p.begin("bwprobe", true)) return;  // Namensraum fehlt: keine Probe
+  if (p.isKey("z")) {
+    g_pr.zaehler = p.getUInt("z", 0);
+    g_pr.gut = p.getUInt("gut", 0);
+    g_pr.frist = p.getUInt("frist", kStaProbeFrist);
+    g_pr.verb_nr = g_verb_nr;
+    g_pr.off_t0 = millis() | 1;  // Frist ab Start
+    g_pr.aktiv = true;
+  }
+  p.end();
+}
+
+void probe_loeschen() {
+  g_pr.aktiv = false;
+  Preferences p;
+  if (p.begin("bwprobe", false)) {
+    p.clear();
+    p.end();
+  }
+}
+
+void probe_uebernehmen() {
+  if (!g_pr_neu) return;
+  portENTER_CRITICAL(&g_pr_mux);
+  g_pr.zaehler = g_pr_neu_z;
+  g_pr.gut = g_pr_neu_gut;
+  g_pr.frist = g_pr_neu_frist;
+  g_pr_neu = false;
+  portEXIT_CRITICAL(&g_pr_mux);
+  bool up = WiFi.status() == WL_CONNECTED && g_st == St::Connected;
+  g_pr.verb_nr = g_verb_nr;              // die bestehende Verbindung nutzt noch die alten Werte
+  g_pr.off_t0 = up ? 0 : millis() | 1;   // ohne Verbindung laeuft die Frist ab jetzt
+  g_pr.aktiv = true;
+}
+
+// Probe auswerten (aus sta_loop, Haupttask)
+void probe_pruefen(bool up, uint32_t now) {
+  if (g_neustart_ms && now - g_neustart_ms > 2000) {
+    Serial.println("[wifi] Probezeit: Neustart mit dem vorherigen Stand");
+    Serial.flush();
+    ESP.restart();
+  }
+  if (!g_pr.aktiv) return;
+  if (up) {
+    g_pr.off_t0 = 0;
+    if (g_verb_nr != g_pr.verb_nr && now - g_verb_t0 >= kStaProbeHalten) {
+      Serial.printf("[wifi] Probezeit bestanden: Zugang %d haelt (Einstellung %lu)\n", g_cur,
+                    static_cast<unsigned long>(g_pr.zaehler));
+      probe_loeschen();
+    }
+    return;
+  }
+  if (!g_pr.off_t0) g_pr.off_t0 = now | 1;  // Verbindung verloren: Frist beginnt neu
+  if (now - g_pr.off_t0 < g_pr.frist) return;
+  uint32_t akt = g_z.zaehler ? g_z.zaehler() : g_pr.zaehler;
+  if (akt != g_pr.zaehler) {
+    if (akt == g_pr.gut)
+      Serial.println("[wifi] Probezeit abgelaufen, Einstellungen sind schon auf dem vorherigen Stand");
+    else
+      Serial.printf("[wifi] Probezeit abgelaufen ohne Verbindung, aber Einstellung %lu statt %lu: keine Rueckkehr\n",
+                    static_cast<unsigned long>(akt), static_cast<unsigned long>(g_pr.zaehler));
+    probe_loeschen();
+    return;
+  }
+  bool ok = g_z.rueckkehr && g_z.rueckkehr(g_pr.gut);
+  if (ok) {
+    Serial.printf("[wifi] Probezeit abgelaufen ohne Verbindung (%s): Rueckkehr zu Einstellung %lu, Neustart\n",
+                  sta_reason(), static_cast<unsigned long>(g_pr.gut));
+    g_neustart_ms = now | 1;
+  } else {
+    Serial.println("[wifi] Probezeit abgelaufen ohne Verbindung: kein vorheriger Stand, Rueckfall-Hotspot wie bisher");
+  }
+  probe_loeschen();
+}
+
 }  // namespace
 
 void sta_begin(const StaZugaenge& z) {
@@ -127,6 +225,10 @@ void sta_begin(const StaZugaenge& z) {
   if (g_z.ps_aus) WiFi.setSleep(false);
   wifi_reason_track();
   g_offline_since = millis() | 1;
+  probe_laden();
+  if (g_pr.aktiv)
+    Serial.printf("[wifi] Probezeit laeuft (Einstellung %lu, Frist %lu s)\n", static_cast<unsigned long>(g_pr.zaehler),
+                  static_cast<unsigned long>(g_pr.frist / 1000));
   int first = usable(fest()) ? fest() : usable(load_last()) ? load_last() : 0;
   for (int i = 1; !first && i <= kStaSlots; ++i)
     if (usable(i)) first = i;
@@ -142,6 +244,9 @@ void sta_begin(const StaZugaenge& z) {
 
 void sta_loop() {
   kanal_pruefen();
+  probe_laden();
+  probe_uebernehmen();
+  probe_pruefen(WiFi.status() == WL_CONNECTED && g_st == St::Connected, millis());
   if (int req = g_req_test) {
     g_req_test = 0;
     if (!g_test_prev) g_test_prev = usable(g_cur) ? g_cur : req;
@@ -155,6 +260,8 @@ void sta_loop() {
   if (up && g_st != St::Connected) {
     g_st = St::Connected;
     g_offline_since = 0;
+    ++g_verb_nr;
+    g_verb_t0 = now;
     g_test_prev = 0;
     save_last(g_cur);
     Serial.printf("[wifi] verbunden Zugang %d %s, %s RSSI %d\n", g_cur, ssid(g_cur), WiFi.localIP().toString().c_str(),
@@ -246,6 +353,64 @@ bool sta_test(int slot) {
   if (!usable(slot)) return false;
   g_req_test = slot;
   return true;
+}
+
+void sta_probe_starten(uint32_t zaehler, uint32_t frist_ms) {
+  if (!frist_ms) frist_ms = kStaProbeFrist;
+  // laufende (noch nicht bestandene) Probe: Stand vor der ersten Aenderung bleibt das Ziel der Rueckkehr
+  uint32_t gut = sta_probe_aktiv() ? sta_probe_gut() : zaehler - 1;
+  Preferences p;
+  if (p.begin("bwprobe", false)) {
+    p.putUInt("z", zaehler);
+    p.putUInt("gut", gut);
+    p.putUInt("frist", frist_ms);
+    p.end();
+  }
+  portENTER_CRITICAL(&g_pr_mux);
+  g_pr_neu_z = zaehler;
+  g_pr_neu_gut = gut;
+  g_pr_neu_frist = frist_ms;
+  g_pr_neu = true;
+  portEXIT_CRITICAL(&g_pr_mux);
+  Serial.printf("[wifi] Probezeit gestartet: Einstellung %lu, Rueckkehr zu %lu nach %lu s ohne Verbindung\n",
+                static_cast<unsigned long>(zaehler), static_cast<unsigned long>(gut),
+                static_cast<unsigned long>(frist_ms / 1000));
+}
+
+bool sta_probe_aktiv() {
+  probe_laden();
+  return g_pr_neu || g_pr.aktiv;
+}
+
+void sta_probe_beenden() {
+  portENTER_CRITICAL(&g_pr_mux);
+  g_pr_neu = false;
+  portEXIT_CRITICAL(&g_pr_mux);
+  g_pr.geladen = true;
+  probe_loeschen();
+}
+
+uint32_t sta_probe_gut() { return g_pr_neu ? g_pr_neu_gut : g_pr.aktiv ? g_pr.gut : 0; }
+
+int32_t sta_probe_rest_s() {
+  if (!sta_probe_aktiv()) return -1;
+  if (g_pr_neu) return static_cast<int32_t>(g_pr_neu_frist / 1000);
+  uint32_t now = millis();
+  bool up = WiFi.status() == WL_CONNECTED && g_st == St::Connected;
+  if (!up) {
+    uint32_t vergangen = g_pr.off_t0 ? now - g_pr.off_t0 : 0;
+    return vergangen >= g_pr.frist ? 0 : static_cast<int32_t>((g_pr.frist - vergangen + 999) / 1000);
+  }
+  if (g_verb_nr == g_pr.verb_nr) return static_cast<int32_t>(g_pr.frist / 1000);
+  uint32_t gehalten = now - g_verb_t0;
+  return gehalten >= kStaProbeHalten ? 0 : static_cast<int32_t>((kStaProbeHalten - gehalten + 999) / 1000);
+}
+
+const char* sta_probe_zustand() {
+  if (!sta_probe_aktiv()) return "";
+  bool up = WiFi.status() == WL_CONNECTED && g_st == St::Connected;
+  if (!up) return "wartet";
+  return !g_pr_neu && g_verb_nr != g_pr.verb_nr ? "haelt" : "ruht";
 }
 
 }  // namespace bcon
