@@ -127,7 +127,12 @@ namespace bake {
 
 namespace {
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
-Tabelle g_tab;
+// Tabelle erst bei Gebrauch: als globales Objekt haelt der Konstruktor sie (420 B) in jeder Firmware, die bake
+// nur mitlinkt (gemessen im Relay 14.10.). Als lokale static nur, wenn Empfang/Abfrage wirklich benutzt werden.
+Tabelle& tab() {
+  static Tabelle t;
+  return t;
+}
 uint8_t g_ie[kIeMax];  // zuletzt gesetztes IE (der Treiber bekommt einen Zeiger; Puffer bleibt gueltig)
 size_t g_ie_n = 0;
 volatile bool g_scan = false;
@@ -142,8 +147,9 @@ void rueckruf(void*, wifi_vendor_ie_type_t typ, const uint8_t sa[6], const vendo
   Paket p;
   if (!lesen(b, n, p)) return;
   uint32_t t = millis();
+  Tabelle& tb = tab();  // statische Initialisierung nie unter der Sperre
   portENTER_CRITICAL(&g_mux);
-  g_tab.eintragen(sa, rssi, t, p);
+  tb.eintragen(sa, rssi, t, p);
   portEXIT_CRITICAL(&g_mux);
 }
 
@@ -175,6 +181,7 @@ void bake_aus() {
 }
 
 bool bake_empfang_an() {
+  tab();  // anlegen, bevor der Rueckruf (WLAN-Task, unter Sperre) sie braucht
   if (!g_ereignis) {
     WiFi.onEvent(scan_fertig, ARDUINO_EVENT_WIFI_SCAN_DONE);
     g_ereignis = true;
@@ -204,9 +211,10 @@ bool bake_scan_einmal(uint16_t dauer_ms) {
 size_t bake_gesehen(Gesehen* out, size_t max, uint32_t max_alter_ms) {
   uint32_t t = millis();
   size_t k = 0;
+  Tabelle& tb = tab();
   portENTER_CRITICAL(&g_mux);
-  g_tab.aufraeumen(t, max_alter_ms);
-  for (; out && k < max && k < g_tab.anzahl(); ++k) out[k] = g_tab[k];
+  tb.aufraeumen(t, max_alter_ms);
+  for (; out && k < max && k < tb.anzahl(); ++k) out[k] = tb[k];
   portEXIT_CRITICAL(&g_mux);
   return k;
 }
