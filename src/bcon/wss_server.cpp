@@ -1,0 +1,412 @@
+#include "wss_server.h"
+
+#ifdef ESP_PLATFORM
+#include <errno.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <lwip/sockets.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <netinet/tcp.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace bcon {
+namespace wss {
+namespace {
+
+enum class Z : uint8_t { Frei, Handshake, Kopf, Ws, };
+
+struct Verb {
+  Z z = Z::Frei;
+  int fd = -1;
+  uint8_t gen = 0;
+  mbedtls_ssl_context ssl;
+  bool ssl_an = false;
+  uint8_t* puf = nullptr;
+  size_t n = 0;
+  uint32_t t0 = 0, aktiv = 0;
+};
+
+Konfig g_k;
+Verb g_v[kMax];
+Stand g_st;
+int g_lauscher = -1;
+SemaphoreHandle_t g_mux = nullptr;
+mbedtls_ssl_config g_conf;
+mbedtls_x509_crt g_crt;
+mbedtls_pk_context g_pk;
+mbedtls_entropy_context g_ent;
+mbedtls_ctr_drbg_context g_drbg;
+
+uint32_t jetzt() { return xTaskGetTickCount() * portTICK_PERIOD_MS; }
+int id_von(int i) { return (g_v[i].gen << 4) | i; }
+int slot_von(int id) {
+  int i = id & 0xF;
+  if (i >= kMax || g_v[i].z != Z::Ws || g_v[i].gen != ((id >> 4) & 0xFF)) return -1;
+  return i;
+}
+
+int bio_senden(void* c, const unsigned char* b, size_t n) {
+  int r = lwip_send(static_cast<int>(reinterpret_cast<intptr_t>(c)), b, n, 0);
+  if (r >= 0) return r;
+  return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+int bio_lesen(void* c, unsigned char* b, size_t n) {
+  int r = lwip_recv(static_cast<int>(reinterpret_cast<intptr_t>(c)), b, n, 0);
+  if (r > 0) return r;
+  if (r == 0) return MBEDTLS_ERR_NET_CONN_RESET;
+  return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+}
+
+// Die EINE Stelle, an der eine Verbindung endet. Rueckruf zu() nur fuer WebSocket-Verbindungen.
+void zu(int i) {
+  Verb& v = g_v[i];
+  if (v.z == Z::Frei) return;
+  bool war_ws = v.z == Z::Ws;
+  int id = id_von(i);
+  v.z = Z::Frei;  // ab hier ist die Verbindung fuer senden() unsichtbar
+  if (v.ssl_an) {
+    mbedtls_ssl_close_notify(&v.ssl);  // nur ein Versuch, nicht blockierend
+    mbedtls_ssl_free(&v.ssl);
+    v.ssl_an = false;
+  }
+  if (v.fd >= 0) lwip_close(v.fd);
+  v.fd = -1;
+  if (v.puf) heap_caps_free(v.puf);
+  v.puf = nullptr;
+  v.n = 0;
+  --g_st.offen;
+  if (war_ws) {
+    --g_st.websocket;
+    if (g_k.zu) g_k.zu(g_k.ctx, id);
+  }
+}
+
+// Alles schreiben (nicht blockierender Socket: kurz warten, hoechstens 2 s)
+bool schreiben(Verb& v, const uint8_t* p, size_t n) {
+  uint32_t t0 = jetzt();
+  while (n) {
+    int r = mbedtls_ssl_write(&v.ssl, p, n);
+    if (r > 0) {
+      p += r;
+      n -= static_cast<size_t>(r);
+      continue;
+    }
+    if ((r != MBEDTLS_ERR_SSL_WANT_WRITE && r != MBEDTLS_ERR_SSL_WANT_READ) || jetzt() - t0 > 2000) return false;
+    vTaskDelay(1);
+  }
+  return true;
+}
+
+bool rahmen_senden(Verb& v, uint8_t op, const uint8_t* p, size_t n) {
+  uint8_t k[10];
+  size_t kn = ws::kopf_bauen(k, op, n);
+  return schreiben(v, k, kn) && (!n || schreiben(v, p, n));
+}
+
+void http_antworten(Verb& v, const ws::Anfrage& a) {
+  HttpAntwort an;
+  bool ok = g_k.http && g_k.http(g_k.ctx, a, an);
+  if (!ok) {
+    static const uint8_t kNicht[] = "nicht gefunden\n";
+    an = HttpAntwort{};
+    an.daten = kNicht;
+    an.laenge = sizeof kNicht - 1;
+  }
+  char kopf[256];
+  int kn = snprintf(kopf, sizeof kopf,
+                    "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\n%s\r\n",
+                    an.status, an.status == 200 ? "OK" : an.status == 404 ? "Not Found" : "Status", an.typ,
+                    (unsigned)an.laenge, an.zusatz ? an.zusatz : "");
+  if (kn > 0 && schreiben(v, reinterpret_cast<const uint8_t*>(kopf), static_cast<size_t>(kn)) && an.laenge)
+    schreiben(v, an.daten, an.laenge);
+}
+
+bool herkunft_ok(const char* o) {
+  if (!g_k.herkunft) return true;
+  for (const char* const* h = g_k.herkunft; *h; ++h)
+    if (!strcmp(*h, o)) return true;
+  return false;
+}
+
+// Empfangene Klartextbytes nach v.puf lesen. -1 = Verbindung beenden.
+int lesen(Verb& v) {
+  if (v.n >= g_k.puffer) return -1;  // Puffer voll und nichts Verwertbares: zu grosse Nachricht
+  int r = mbedtls_ssl_read(&v.ssl, v.puf + v.n, g_k.puffer - v.n);
+  if (r > 0) {
+    v.n += static_cast<size_t>(r);
+    v.aktiv = jetzt();
+    return r;
+  }
+  if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
+  return -1;  // Abbruch, close_notify, Fehler
+}
+
+void kopf_bearbeiten(int i) {
+  Verb& v = g_v[i];
+  size_t e = ws::kopf_ende(reinterpret_cast<const char*>(v.puf), v.n);
+  if (!e) return;  // weiter sammeln (Zeitlimit greift)
+  ws::Anfrage a;
+  if (!ws::anfrage_lesen(reinterpret_cast<const char*>(v.puf), e, a)) {
+    ++g_st.protokoll_fehler;
+    return zu(i);
+  }
+  if (!a.upgrade) {
+    http_antworten(v, a);
+    return zu(i);
+  }
+  if (!herkunft_ok(a.origin)) {
+    static const char kVerb[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    schreiben(v, reinterpret_cast<const uint8_t*>(kVerb), sizeof kVerb - 1);
+    ++g_st.protokoll_fehler;
+    return zu(i);
+  }
+  char acc[29];
+  if (!ws::accept_wert(a.key, acc)) return zu(i);
+  char ant[160];
+  int n = snprintf(ant, sizeof ant,
+                   "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Accept: %s\r\n\r\n",
+                   acc);
+  if (!schreiben(v, reinterpret_cast<const uint8_t*>(ant), static_cast<size_t>(n))) return zu(i);
+  // Rest hinter dem Kopf (schon ein erster Rahmen) behalten
+  memmove(v.puf, v.puf + e, v.n - e);
+  v.n -= e;
+  v.z = Z::Ws;
+  v.aktiv = jetzt();
+  ++g_st.websocket;
+  if (g_k.offen) g_k.offen(g_k.ctx, id_von(i));
+}
+
+void rahmen_bearbeiten(int i) {
+  for (;;) {
+    Verb& v = g_v[i];
+    if (v.z != Z::Ws) return;  // ein Rueckruf kann schliessen
+    ws::Rahmen r;
+    int k = ws::kopf_lesen(v.puf, v.n, r);
+    if (k < 0 || (k > 0 && !r.maskiert)) {  // Client-Rahmen muessen maskiert sein
+      ++g_st.protokoll_fehler;
+      uint8_t code[2] = {0x03, 0xEA};  // 1002 Protokollfehler
+      rahmen_senden(v, ws::kSchliessen, code, 2);
+      return zu(i);
+    }
+    if (k == 0) return;
+    if (r.kopf + r.laenge > g_k.puffer) {
+      uint8_t code[2] = {0x03, 0xF1};  // 1009 zu gross
+      rahmen_senden(v, ws::kSchliessen, code, 2);
+      ++g_st.protokoll_fehler;
+      return zu(i);
+    }
+    size_t ganz = r.kopf + static_cast<size_t>(r.laenge);
+    if (v.n < ganz) return;
+    uint8_t* nutz = v.puf + r.kopf;
+    size_t nn = static_cast<size_t>(r.laenge);
+    ws::entmaskieren(nutz, nn, r.maske);
+    switch (r.op) {
+      case ws::kText:
+      case ws::kBinaer:
+        if (!r.fin) {  // Fragmentierung unterstuetzen wir nicht (App schickt kleine Nachrichten am Stueck)
+          uint8_t code[2] = {0x03, 0xEB};  // 1003
+          rahmen_senden(v, ws::kSchliessen, code, 2);
+          ++g_st.protokoll_fehler;
+          return zu(i);
+        }
+        ++g_st.nachrichten;
+        if (g_k.nachricht) g_k.nachricht(g_k.ctx, id_von(i), nutz, nn, r.op == ws::kText);
+        break;
+      case ws::kPing:
+        rahmen_senden(v, ws::kPong, nutz, nn);
+        break;
+      case ws::kSchliessen:
+        rahmen_senden(v, ws::kSchliessen, nutz, nn < 2 ? nn : 2);
+        return zu(i);
+      case ws::kPong:
+        break;
+      default:  // Fortsetzungsrahmen ohne Anfang
+        ++g_st.protokoll_fehler;
+        return zu(i);
+    }
+    if (g_v[i].z != Z::Ws) return;  // im Rueckruf geschlossen
+    memmove(v.puf, v.puf + ganz, v.n - ganz);
+    v.n -= ganz;
+  }
+}
+
+void annehmen() {
+  for (;;) {
+    sockaddr_in6 a;
+    socklen_t al = sizeof a;
+    int fd = lwip_accept(g_lauscher, reinterpret_cast<sockaddr*>(&a), &al);
+    if (fd < 0) return;
+    int frei = -1;
+    for (int i = 0; i < g_k.max_verbindungen && i < kMax; ++i)
+      if (g_v[i].z == Z::Frei) {
+        frei = i;
+        break;
+      }
+    if (frei < 0 || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < g_k.reserve_intern) {
+      lwip_close(fd);  // sofort zu statt warten lassen
+      ++g_st.abgelehnt;
+      continue;
+    }
+    Verb& v = g_v[frei];
+    uint32_t caps = MALLOC_CAP_8BIT | (g_k.puffer_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL);
+    v.puf = static_cast<uint8_t*>(heap_caps_malloc(g_k.puffer, caps));
+    if (!v.puf) v.puf = static_cast<uint8_t*>(heap_caps_malloc(g_k.puffer, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (!v.puf) {
+      lwip_close(fd);
+      ++g_st.abgelehnt;
+      continue;
+    }
+    int an = 1;
+    lwip_ioctl(fd, FIONBIO, &an);
+    lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &an, sizeof an);
+    mbedtls_ssl_init(&v.ssl);
+    if (mbedtls_ssl_setup(&v.ssl, &g_conf) != 0) {
+      mbedtls_ssl_free(&v.ssl);
+      heap_caps_free(v.puf);
+      v.puf = nullptr;
+      lwip_close(fd);
+      ++g_st.tls_fehler;
+      continue;
+    }
+    mbedtls_ssl_set_bio(&v.ssl, reinterpret_cast<void*>(static_cast<intptr_t>(fd)), bio_senden, bio_lesen, nullptr);
+    v.ssl_an = true;
+    v.fd = fd;
+    v.n = 0;
+    ++v.gen;
+    v.t0 = v.aktiv = jetzt();
+    v.z = Z::Handshake;
+    ++g_st.offen;
+    ++g_st.gesamt;
+  }
+}
+
+void schritt(int i) {
+  Verb& v = g_v[i];
+  uint32_t t = jetzt();
+  switch (v.z) {
+    case Z::Frei:
+      return;
+    case Z::Handshake: {
+      if (t - v.t0 > g_k.handshake_ms) {
+        ++g_st.zeitlimit;
+        return zu(i);
+      }
+      int r = mbedtls_ssl_handshake(&v.ssl);
+      if (r == 0) {
+        v.z = Z::Kopf;
+        return;
+      }
+      if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
+        ++g_st.tls_fehler;
+        return zu(i);
+      }
+      return;
+    }
+    case Z::Kopf:
+      if (t - v.t0 > g_k.handshake_ms) {
+        ++g_st.zeitlimit;
+        return zu(i);
+      }
+      if (lesen(v) < 0) return zu(i);
+      return kopf_bearbeiten(i);
+    case Z::Ws:
+      if (t - v.aktiv > g_k.ruhe_ms) {
+        ++g_st.zeitlimit;
+        return zu(i);
+      }
+      if (lesen(v) < 0) return zu(i);
+      return rahmen_bearbeiten(i);
+  }
+}
+
+void task(void*) {
+  for (;;) {
+    xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+    annehmen();
+    for (int i = 0; i < kMax; ++i) schritt(i);
+    xSemaphoreGiveRecursive(g_mux);
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
+}  // namespace
+
+bool start(const Konfig& k) {
+  if (g_mux) return true;
+  g_k = k;
+  if (g_k.max_verbindungen > kMax) g_k.max_verbindungen = kMax;
+  mbedtls_ssl_config_init(&g_conf);
+  mbedtls_x509_crt_init(&g_crt);
+  mbedtls_pk_init(&g_pk);
+  mbedtls_entropy_init(&g_ent);
+  mbedtls_ctr_drbg_init(&g_drbg);
+  static const char kPers[] = "bcon-wss";
+  bool ok = mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_ent,
+                                  reinterpret_cast<const unsigned char*>(kPers), sizeof kPers - 1) == 0 &&
+            mbedtls_x509_crt_parse(&g_crt, k.zert, k.zert_n) == 0 &&
+            mbedtls_pk_parse_key(&g_pk, k.schluessel, k.schluessel_n, nullptr, 0, mbedtls_ctr_drbg_random,
+                                 &g_drbg) == 0 &&
+            mbedtls_ssl_config_defaults(&g_conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                        MBEDTLS_SSL_PRESET_DEFAULT) == 0;
+  if (ok) {
+    mbedtls_ssl_conf_rng(&g_conf, mbedtls_ctr_drbg_random, &g_drbg);
+    ok = mbedtls_ssl_conf_own_cert(&g_conf, &g_crt, &g_pk) == 0;
+  }
+  if (ok) {
+    g_lauscher = lwip_socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);  // ohne IPV6_V6ONLY: v4 und v6
+    sockaddr_in6 a = {};
+    a.sin6_family = AF_INET6;
+    a.sin6_port = htons(k.port);
+    a.sin6_addr = in6addr_any;
+    int an = 1;
+    lwip_setsockopt(g_lauscher, SOL_SOCKET, SO_REUSEADDR, &an, sizeof an);
+    ok = g_lauscher >= 0 && lwip_bind(g_lauscher, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 &&
+         lwip_listen(g_lauscher, 4) == 0 && lwip_ioctl(g_lauscher, FIONBIO, &an) == 0;
+  }
+  if (!ok) {
+    if (g_lauscher >= 0) lwip_close(g_lauscher);
+    g_lauscher = -1;
+    return false;
+  }
+  g_mux = xSemaphoreCreateRecursiveMutex();
+  xTaskCreatePinnedToCore(task, "bcon-wss", k.task_stapel, nullptr, 3, nullptr, k.task_kern);
+  return true;
+}
+
+bool senden(int id, const uint8_t* p, size_t n, bool text) {
+  if (!g_mux) return false;
+  xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+  int i = slot_von(id);
+  bool ok = i >= 0 && rahmen_senden(g_v[i], text ? ws::kText : ws::kBinaer, p, n);
+  if (i >= 0 && !ok) zu(i);
+  xSemaphoreGiveRecursive(g_mux);
+  return ok;
+}
+
+void schliessen(int id) {
+  if (!g_mux) return;
+  xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+  int i = slot_von(id);
+  if (i >= 0) {
+    uint8_t code[2] = {0x03, 0xE8};  // 1000 normal
+    rahmen_senden(g_v[i], ws::kSchliessen, code, 2);
+    zu(i);
+  }
+  xSemaphoreGiveRecursive(g_mux);
+}
+
+Stand stand() { return g_st; }
+
+}  // namespace wss
+}  // namespace bcon
+#endif

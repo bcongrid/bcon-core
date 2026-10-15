@@ -1,0 +1,68 @@
+// bcon_core/wss_server: schlanker wss://-Server direkt auf mbedTLS (Geraeteteil, Apache-2.0), 15.10.2026.
+// Ersetzt die fremde Bibliothek esp32_https_server, die auf dem Funknoten bei abgebrochenen Verbindungen
+// abstuerzte. Grundsaetze:
+//   - eigener Task, alle Sockets nicht blockierend; ein haengender Client haelt niemanden auf
+//   - jede Verbindung hat genau einen Zustand (TLS-Handshake -> HTTP-Kopf -> WebSocket -> zu) mit Zeitlimit
+//   - Schliessen geschieht an genau EINER Stelle (zu()), Rueckrufe sehen nie eine halb geschlossene Verbindung
+//   - volle Tabelle oder zu wenig Speicher: sofort annehmen und schliessen statt warten lassen
+//   - erlaubte Herkunft (Origin) fuer WebSocket pruefbar; einfache HTTP-Antworten (z. B. Dateien der App)
+// Rueckrufe laufen im Server-Task. senden()/schliessen() duerfen auch aus anderen Tasks gerufen werden.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ws.h"
+
+namespace bcon {
+namespace wss {
+
+struct HttpAntwort {
+  int status = 404;
+  const char* typ = "text/plain; charset=utf-8";
+  const uint8_t* daten = nullptr;
+  size_t laenge = 0;
+  const char* zusatz = nullptr;  // weitere Kopfzeilen, je mit "\r\n" abgeschlossen (z. B. Content-Encoding)
+};
+
+struct Konfig {
+  // Zertifikat und Schluessel: PEM (mit abschliessender Null, Laenge inkl. Null) oder DER
+  const uint8_t* zert = nullptr;
+  size_t zert_n = 0;
+  const uint8_t* schluessel = nullptr;
+  size_t schluessel_n = 0;
+  uint16_t port = 443;
+  int max_verbindungen = 6;          // hoechstens kMax
+  size_t puffer = 4096;              // Empfangspuffer je Verbindung (groesste Nachricht + Kopf)
+  bool puffer_psram = true;          // Puffer bevorzugt im PSRAM (falls vorhanden)
+  uint32_t handshake_ms = 8000;      // TLS-Handshake + HTTP-Kopf
+  uint32_t ruhe_ms = 300000;         // WebSocket ohne Verkehr -> zu (die App schickt Pings)
+  size_t reserve_intern = 40000;     // neue Verbindung nur, wenn intern so viel frei ist
+  const char* const* herkunft = nullptr;  // erlaubte Origins fuer WebSocket, nullptr-terminiert; nullptr = alle
+  uint32_t task_stapel = 10240;
+  int task_kern = 0;
+  void* ctx = nullptr;
+  void (*offen)(void* ctx, int id) = nullptr;
+  void (*nachricht)(void* ctx, int id, const uint8_t* p, size_t n, bool text) = nullptr;
+  void (*zu)(void* ctx, int id) = nullptr;
+  // Anfrage ohne Upgrade beantworten (z. B. Dateien der App). nullptr oder false -> 404.
+  bool (*http)(void* ctx, const ws::Anfrage& a, HttpAntwort& antwort) = nullptr;
+};
+
+constexpr int kMax = 12;
+
+struct Stand {
+  int offen = 0;        // Verbindungen in irgendeinem Zustand
+  int websocket = 0;    // davon im WebSocket-Zustand
+  uint32_t gesamt = 0, abgelehnt = 0, zeitlimit = 0, tls_fehler = 0, protokoll_fehler = 0, nachrichten = 0;
+};
+
+#ifdef ESP_PLATFORM
+bool start(const Konfig& k);
+// Nachricht an eine WebSocket-Verbindung (id aus offen()). false: keine solche Verbindung oder Sendefehler.
+bool senden(int id, const uint8_t* p, size_t n, bool text);
+void schliessen(int id);
+Stand stand();
+#endif
+
+}  // namespace wss
+}  // namespace bcon
