@@ -40,4 +40,11 @@ void wifi_fix_clear();
 // WiFi.begin mit BSSID und Kanal.
 void wifi_begin_fix(const WifiFix& f, const char* pass);
 
+// DNS mit IPv6 (15.10.2026 gefunden): Mit WiFi.enableIPv6() setzt die FRITZ!Box per Router-Advertisement ihre
+// ULA-Adresse (fd00::/8) als ersten DNS-Server. lwIP erreicht sie ohne eigene ULA-Adresse nicht, jede Aufloesung
+// scheitert nach ~7 s (getaddrinfo 202), ein Ausweichen auf den IPv4-Server gibt es nicht.
+// Diese Funktion setzt dann den IPv4-Server nach vorn (er loest auch AAAA auf). Regelmaessig aufrufen (RA/DHCP
+// kann neu setzen); liefert true, wenn sie etwas geaendert hat.
+bool wifi_dns_reparieren();
+
 }  // namespace bcon

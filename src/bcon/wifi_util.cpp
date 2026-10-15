@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_netif.h>
 #include <esp_wifi.h>
 #include <string.h>
 
@@ -97,6 +98,29 @@ void wifi_fix_clear() {
 }
 
 void wifi_begin_fix(const WifiFix& f, const char* pass) { WiFi.begin(f.ssid, pass, f.channel, f.bssid); }
+
+bool wifi_dns_reparieren() {
+  esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (!nif) return false;
+  esp_netif_dns_info_t haupt, ersatz;
+  if (esp_netif_get_dns_info(nif, ESP_NETIF_DNS_MAIN, &haupt) != ESP_OK) return false;
+  if (haupt.ip.type != ESP_IPADDR_TYPE_V6) return false;
+  // Gemessen am Relay: Die FRITZ!Box meldet eine ULA (fd00::/8), lwIP erreicht sie ohne eigene ULA-Adresse
+  // nicht; link-lokale (fe80::) gehen ohne Schnittstellenangabe ebenso wenig. Darum: gibt es einen IPv4-Server,
+  // kommt er immer nach vorn - er loest auch AAAA-Namen auf, es geht nichts verloren.
+  // Ersatz: ein IPv4-Server aus dem zweiten Eintrag; ist der leer (der IPv6-Server hat den DHCP-Eintrag
+  // verdraengt), das IPv4-Gateway - Heimrouter wie die FRITZ!Box beantworten DNS selbst.
+  bool ok = esp_netif_get_dns_info(nif, ESP_NETIF_DNS_BACKUP, &ersatz) == ESP_OK &&
+            ersatz.ip.type == ESP_IPADDR_TYPE_V4 && ersatz.ip.u_addr.ip4.addr != 0;
+  if (!ok) {
+    esp_netif_ip_info_t ip;
+    if (esp_netif_get_ip_info(nif, &ip) != ESP_OK || ip.gw.addr == 0) return false;
+    ersatz = {};
+    ersatz.ip.type = ESP_IPADDR_TYPE_V4;
+    ersatz.ip.u_addr.ip4 = ip.gw;
+  }
+  return esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &ersatz) == ESP_OK;
+}
 
 }  // namespace bcon
 
