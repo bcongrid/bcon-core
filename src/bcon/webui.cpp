@@ -59,12 +59,8 @@ void Aus::paar(const char* name, const char* wert) {
 
 namespace {
 
-// Stringfeld lesen; false wenn es fehlt, kein String ist oder nicht passt.
-bool feld(Slice obj, const char* k, char* out, size_t cap) {
-  Slice v;
-  if (!json_get(obj, k, &v) || !v.is_string()) return false;
-  return json_unescape(v, out, cap) >= 0;
-}
+// Stringfeld lesen (mit Nullabschluss, siehe json_text).
+bool feld(Slice obj, const char* k, char* out, size_t cap) { return json_text(obj, k, out, cap); }
 
 bool zeit_vor(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) < 0; }
 

@@ -343,9 +343,29 @@ void test_json_fuzz() {
 void setUp() {}
 void tearDown() {}
 
+// json_text: Nullabschluss auch in vorab vollgeschriebenem Puffer (am Geraet 15.10. gefunden: "hallo" + Stapelreste)
+void test_json_text() {
+  const char* j = "{\"t\":\"hallo\",\"n\":5,\"e\":\"\\u00e4\",\"l\":\"0123456789\"}";
+  Slice o{j, strlen(j)};
+  char out[12];
+  memset(out, 0x7f, sizeof out);
+  TEST_ASSERT_TRUE(json_text(o, "t", out, sizeof out));
+  TEST_ASSERT_EQUAL_STRING("hallo", out);
+  memset(out, 0x7f, sizeof out);
+  TEST_ASSERT_TRUE(json_text(o, "e", out, sizeof out));
+  TEST_ASSERT_EQUAL_STRING("\xc3\xa4", out);  // JSON ä -> UTF-8 ä
+  TEST_ASSERT_FALSE(json_text(o, "n", out, sizeof out));       // keine Zeichenkette
+  TEST_ASSERT_FALSE(json_text(o, "fehlt", out, sizeof out));
+  TEST_ASSERT_TRUE(json_text(o, "l", out, 11));                // 10 Zeichen + 0 passen genau
+  TEST_ASSERT_EQUAL_STRING("0123456789", out);
+  TEST_ASSERT_FALSE(json_text(o, "l", out, 10));               // eins zu wenig
+  TEST_ASSERT_FALSE(json_text(o, "t", out, 0));
+}
+
 int main() {
   load_suite();
   UNITY_BEGIN();
+  RUN_TEST(test_json_text);
   RUN_TEST(test_topiclog_append_read_each);
   RUN_TEST(test_topiclog_rollover);
   RUN_TEST(test_kv_basic_and_prefix);

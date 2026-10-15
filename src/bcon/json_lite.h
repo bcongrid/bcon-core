@@ -22,6 +22,9 @@ int json_array(Slice arr, Slice* out, size_t max);
 bool json_get(Slice obj, const char* key, Slice* val);
 // Stringinhalt unescapen (inkl. \uXXXX -> UTF-8). Liefert Laenge oder -1 (zu lang/kaputt).
 int json_unescape(Slice str, char* out, size_t cap);
+// Stringfeld eines Objekts unescapen UND mit 0 abschliessen (json_unescape tut das nicht). false: fehlt, kein
+// String, kaputt oder laenger als cap-1.
+bool json_text(Slice obj, const char* key, char* out, size_t cap);
 // Ganzzahl (ohne Vorzeichen).
 bool json_u32(Slice v, uint32_t* out);
 

@@ -176,4 +176,13 @@ bool Slice::eq(const char* s) const {
   return is_string() && n == l + 2 && memcmp(p + 1, s, l) == 0;
 }
 
+bool json_text(Slice obj, const char* key, char* out, size_t cap) {
+  Slice v;
+  if (cap == 0 || !json_get(obj, key, &v) || !v.is_string()) return false;
+  int n = json_unescape(v, out, cap - 1);
+  if (n < 0) return false;
+  out[n] = 0;
+  return true;
+}
+
 }  // namespace bcon
