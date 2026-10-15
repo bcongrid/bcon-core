@@ -19,6 +19,8 @@ constexpr uint32_t kEchoAbstand = 60000;
 constexpr uint32_t kHsAbstand = 1000;
 constexpr uint8_t kHsVersuche = 8;
 constexpr int kMaxEingehend = 2;
+constexpr uint32_t kQuelleGueltig = 60000;  // so lange gilt eine beglaubigte Absenderadresse fuer Akt 1
+constexpr uint32_t kAkt1JeSekunde = 4;
 constexpr size_t kPuffer = 3 + noise::kDgKopf + kMaxNutz + noise::kTag;
 
 enum class Ns : uint8_t { Kein, Wartet, Bereit };
@@ -37,6 +39,8 @@ struct Partner {
   uint8_t hs_versuche = 0;
   bool ruf_noetig = false;
   bool war_direkt = false;
+  loch::Ort quelle;          // Absender des letzten gueltigen (versiegelten) loch-Pakets dieses Partners
+  uint32_t quelle_ms = 0;
   Stand st;
 };
 
@@ -67,6 +71,7 @@ loch::Ort g_echo[2];
 uint8_t g_echo_txid[8];
 uint32_t g_echo_ms = 0, g_echo_n = 0;
 loch::Ort g_beob;
+uint32_t g_akt1_fenster = 0, g_akt1_n = 0, g_akt1_fremd = 0;
 
 void zufall(uint8_t* p, size_t n) { esp_fill_random(p, n); }
 
@@ -149,6 +154,16 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
   if (n < 3) return;
   uint8_t t = d[2];
   if (t == 1 && n == 3 + noise::kAkt12) {  // Akt 1: wir sind Gegenstelle
+    // Schutz vor Rechenlast (Pruefung 15.10.2026): Akt 1 kostet zwei ECDH (~40 ms auf dem C3). Darum nur von
+    // Adressen, von denen in der letzten Minute ein gueltiges, versiegeltes loch-Paket eines Partners kam, und
+    // hoechstens kAkt1JeSekunde neue Anrufe je Sekunde. Fremde erreichen die teure Rechnung so nicht.
+    bool bekannt = false;
+    for (auto& p : T().p)
+      bekannt |= p.belegt && p.quelle.gleich(von) && now - p.quelle_ms < kQuelleGueltig;
+    if (!bekannt) {
+      ++g_akt1_fremd;
+      return;
+    }
     Eingehend* e = nullptr;
     for (auto& x : T().ein)
       if (x.belegt && x.von.gleich(von)) e = &x;
@@ -157,6 +172,8 @@ void noise_paket(const loch::Ort& von, const uint8_t* d, size_t n, uint32_t now)
       return;
     }
     if (!e) {
+      if (now - g_akt1_fenster >= 1000) g_akt1_fenster = now, g_akt1_n = 0;
+      if (++g_akt1_n > kAkt1JeSekunde) return;
       for (auto& x : T().ein)
         if (!x.belegt || now - x.t0 > 10000) e = &x;
       if (!e) return;  // zu viele gleichzeitige Anrufe
@@ -382,6 +399,7 @@ Stand stand(int i) {
 }
 
 uint32_t echo_antworten() { return g_echo_n; }
+uint32_t fremde_anrufe() { return g_akt1_fremd; }
 
 void loop() {
   if (g_sock < 0) return;
@@ -409,7 +427,10 @@ void loop() {
     } else if (d[1] == 'L') {
       uint8_t pub[33];
       int i = loch::absender(d, static_cast<size_t>(n), pub) ? finden(pub) : -1;
-      if (i >= 0) T().p[i].w.empfangen(von, d, static_cast<size_t>(n), now);
+      if (i >= 0 && T().p[i].w.empfangen(von, d, static_cast<size_t>(n), now) && von.gueltig()) {
+        T().p[i].quelle = von;
+        T().p[i].quelle_ms = now;
+      }
     } else if (d[1] == 'N') {
       noise_paket(von, d, static_cast<size_t>(n), now);
     }

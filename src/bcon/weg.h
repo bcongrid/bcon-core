@@ -68,6 +68,7 @@ bool ruf_noetig(int partner);
 bool senden(int partner, const uint8_t* m, size_t n);
 Stand stand(int partner);
 uint32_t echo_antworten();  // als Echo-Dienst beantwortete Fragen
+uint32_t fremde_anrufe();   // verworfene Noise-Anrufe von Adressen ohne gueltiges loch-Paket
 #endif
 
 }  // namespace weg

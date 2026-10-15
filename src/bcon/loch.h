@@ -48,9 +48,11 @@ enum class Zustand : uint8_t { Relay, Suche, Direkt };
 bool absender(const uint8_t* p, size_t n, uint8_t pub33[33]);
 
 // UDP-Echo (STUN-artig, offen wie STUN): ein Relay meldet die Adresse, unter der es das Geraet sieht = der
-// oeffentliche Kandidat fuer den RUF. Frage "bE" 1 txid8 (11 B), Antwort "bE" 2 txid8 Ort19 (30 B).
+// oeffentliche Kandidat fuer den RUF. Frage "bE" 1 txid8 + 21 Nullen (32 B), Antwort "bE" 2 txid8 Ort19 (30 B).
 constexpr uint16_t kPort = 57001;  // b:con-UDP (Echo und Stanzen); in der FRITZ!Box als UDP freigeben
-constexpr size_t kEchoFrage = 11, kEchoAntwort = 30;
+// Die Frage ist absichtlich groesser als die Antwort (Nullen aufgefuellt, wie STUN/QUIC): mit gefaelschtem
+// Absender laesst sich das Echo so nicht als Verstaerker gegen Dritte benutzen (Pruefung 15.10.2026).
+constexpr size_t kEchoFrage = 32, kEchoAntwort = 30;
 size_t echo_frage(const uint8_t txid[8], uint8_t out[kEchoFrage]);
 // Relay: Antwort auf eine Frage bauen (0 = keine Echo-Frage). von = Absender, wie das Relay ihn sieht.
 size_t echo_antwort(const Ort& von, const uint8_t* in, size_t n, uint8_t out[kEchoAntwort]);

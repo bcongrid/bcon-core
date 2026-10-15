@@ -45,6 +45,7 @@ bool absender(const uint8_t* p, size_t n, uint8_t pub33[33]) {
 size_t echo_frage(const uint8_t txid[8], uint8_t out[kEchoFrage]) {
   out[0] = 'b', out[1] = 'E', out[2] = 1;
   memcpy(out + 3, txid, 8);
+  memset(out + 11, 0, kEchoFrage - 11);
   return kEchoFrage;
 }
 
