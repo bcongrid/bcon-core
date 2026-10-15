@@ -3,6 +3,7 @@
 #ifdef ESP_PLATFORM
 #include <errno.h>
 #include <esp_heap_caps.h>
+#include <esp_netif.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -18,6 +19,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "netz.h"
+
 namespace bcon {
 namespace wss {
 namespace {
@@ -30,6 +33,8 @@ struct Verb {
   uint8_t gen = 0;
   mbedtls_ssl_context ssl;
   bool ssl_an = false;
+  bool tls = false;  // false: Klartext (Port fuer das Heimnetz / ACME-Pruefung)
+  bool lokal = false;  // Gegenstelle im Heimnetz (netz::lokal); die Adresse selbst wird nicht gespeichert
   uint8_t* puf = nullptr;
   size_t n = 0;
   uint32_t t0 = 0, aktiv = 0;
@@ -38,7 +43,9 @@ struct Verb {
 Konfig g_k;
 Verb g_v[kMax];
 Stand g_st;
-int g_lauscher = -1;
+int g_lauscher = -1;       // TLS
+int g_lauscher_http = -1;  // Klartext
+bool g_tls = false;
 SemaphoreHandle_t g_mux = nullptr;
 mbedtls_ssl_config g_conf;
 mbedtls_x509_crt g_crt;
@@ -94,7 +101,8 @@ void zu(int i) {
 bool schreiben(Verb& v, const uint8_t* p, size_t n) {
   uint32_t t0 = jetzt();
   while (n) {
-    int r = mbedtls_ssl_write(&v.ssl, p, n);
+    void* fd = reinterpret_cast<void*>(static_cast<intptr_t>(v.fd));
+    int r = v.tls ? mbedtls_ssl_write(&v.ssl, p, n) : bio_senden(fd, p, n);
     if (r > 0) {
       p += r;
       n -= static_cast<size_t>(r);
@@ -140,7 +148,8 @@ bool herkunft_ok(const char* o) {
 // Empfangene Klartextbytes nach v.puf lesen. -1 = Verbindung beenden.
 int lesen(Verb& v) {
   if (v.n >= g_k.puffer) return -1;  // Puffer voll und nichts Verwertbares: zu grosse Nachricht
-  int r = mbedtls_ssl_read(&v.ssl, v.puf + v.n, g_k.puffer - v.n);
+  int r = v.tls ? mbedtls_ssl_read(&v.ssl, v.puf + v.n, g_k.puffer - v.n)
+                : bio_lesen(reinterpret_cast<void*>(static_cast<intptr_t>(v.fd)), v.puf + v.n, g_k.puffer - v.n);
   if (r > 0) {
     v.n += static_cast<size_t>(r);
     v.aktiv = jetzt();
@@ -240,11 +249,32 @@ void rahmen_bearbeiten(int i) {
   }
 }
 
-void annehmen() {
+bool gegenstelle_lokal(const sockaddr_storage& a) {
+  uint8_t ip[16];
+  if (a.ss_family == AF_INET) {
+    netz::v4_abbilden(reinterpret_cast<const sockaddr_in&>(a).sin_addr.s_addr, ip);
+  } else if (a.ss_family == AF_INET6) {
+    memcpy(ip, &reinterpret_cast<const sockaddr_in6&>(a).sin6_addr, 16);
+  } else {
+    return false;
+  }
+  uint8_t eigen[LWIP_IPV6_NUM_ADDRESSES][16];
+  int n = 0;
+  esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (nif) {
+    esp_ip6_addr_t e[LWIP_IPV6_NUM_ADDRESSES];
+    n = esp_netif_get_all_ip6(nif, e);
+    for (int i = 0; i < n; ++i) memcpy(eigen[i], e[i].addr, 16);
+  }
+  return netz::lokal(ip, eigen, n);
+}
+
+void annehmen(int lauscher, bool tls) {
+  if (lauscher < 0) return;
   for (;;) {
-    sockaddr_in6 a;
+    sockaddr_storage a = {};
     socklen_t al = sizeof a;
-    int fd = lwip_accept(g_lauscher, reinterpret_cast<sockaddr*>(&a), &al);
+    int fd = lwip_accept(lauscher, reinterpret_cast<sockaddr*>(&a), &al);
     if (fd < 0) return;
     int frei = -1;
     for (int i = 0; i < g_k.max_verbindungen && i < kMax; ++i)
@@ -269,22 +299,26 @@ void annehmen() {
     int an = 1;
     lwip_ioctl(fd, FIONBIO, &an);
     lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &an, sizeof an);
-    mbedtls_ssl_init(&v.ssl);
-    if (mbedtls_ssl_setup(&v.ssl, &g_conf) != 0) {
-      mbedtls_ssl_free(&v.ssl);
-      heap_caps_free(v.puf);
-      v.puf = nullptr;
-      lwip_close(fd);
-      ++g_st.tls_fehler;
-      continue;
+    v.tls = tls;
+    v.lokal = gegenstelle_lokal(a);
+    if (tls) {
+      mbedtls_ssl_init(&v.ssl);
+      if (mbedtls_ssl_setup(&v.ssl, &g_conf) != 0) {
+        mbedtls_ssl_free(&v.ssl);
+        heap_caps_free(v.puf);
+        v.puf = nullptr;
+        lwip_close(fd);
+        ++g_st.tls_fehler;
+        continue;
+      }
+      mbedtls_ssl_set_bio(&v.ssl, reinterpret_cast<void*>(static_cast<intptr_t>(fd)), bio_senden, bio_lesen, nullptr);
+      v.ssl_an = true;
     }
-    mbedtls_ssl_set_bio(&v.ssl, reinterpret_cast<void*>(static_cast<intptr_t>(fd)), bio_senden, bio_lesen, nullptr);
-    v.ssl_an = true;
     v.fd = fd;
     v.n = 0;
     ++v.gen;
     v.t0 = v.aktiv = jetzt();
-    v.z = Z::Handshake;
+    v.z = tls ? Z::Handshake : Z::Kopf;
     ++g_st.offen;
     ++g_st.gesamt;
   }
@@ -332,19 +366,31 @@ void schritt(int i) {
 void task(void*) {
   for (;;) {
     xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
-    annehmen();
+    annehmen(g_lauscher, true);
+    annehmen(g_lauscher_http, false);
     for (int i = 0; i < kMax; ++i) schritt(i);
     xSemaphoreGiveRecursive(g_mux);
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
 
-}  // namespace
+int lauschen(uint16_t port) {
+  int fd = lwip_socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);  // ohne IPV6_V6ONLY: v4 und v6
+  if (fd < 0) return -1;
+  sockaddr_in6 a = {};
+  a.sin6_family = AF_INET6;
+  a.sin6_port = htons(port);
+  a.sin6_addr = in6addr_any;
+  int an = 1;
+  lwip_setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &an, sizeof an);
+  if (lwip_bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && lwip_listen(fd, 4) == 0 &&
+      lwip_ioctl(fd, FIONBIO, &an) == 0)
+    return fd;
+  lwip_close(fd);
+  return -1;
+}
 
-bool start(const Konfig& k) {
-  if (g_mux) return true;
-  g_k = k;
-  if (g_k.max_verbindungen > kMax) g_k.max_verbindungen = kMax;
+bool tls_einrichten(const Konfig& k) {
   mbedtls_ssl_config_init(&g_conf);
   mbedtls_x509_crt_init(&g_crt);
   mbedtls_pk_init(&g_pk);
@@ -362,25 +408,39 @@ bool start(const Konfig& k) {
     mbedtls_ssl_conf_rng(&g_conf, mbedtls_ctr_drbg_random, &g_drbg);
     ok = mbedtls_ssl_conf_own_cert(&g_conf, &g_crt, &g_pk) == 0;
   }
-  if (ok) {
-    g_lauscher = lwip_socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);  // ohne IPV6_V6ONLY: v4 und v6
-    sockaddr_in6 a = {};
-    a.sin6_family = AF_INET6;
-    a.sin6_port = htons(k.port);
-    a.sin6_addr = in6addr_any;
-    int an = 1;
-    lwip_setsockopt(g_lauscher, SOL_SOCKET, SO_REUSEADDR, &an, sizeof an);
-    ok = g_lauscher >= 0 && lwip_bind(g_lauscher, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 &&
-         lwip_listen(g_lauscher, 4) == 0 && lwip_ioctl(g_lauscher, FIONBIO, &an) == 0;
+  return ok;
+}
+
+}  // namespace
+
+bool start(const Konfig& k) {
+  if (g_mux) return true;
+  g_k = k;
+  if (g_k.max_verbindungen > kMax) g_k.max_verbindungen = kMax;
+  if (k.zert && k.schluessel) {
+    if (!tls_einrichten(k)) return false;
+    g_lauscher = lauschen(k.port);
+    if (g_lauscher < 0) return false;
+    g_tls = true;
   }
-  if (!ok) {
-    if (g_lauscher >= 0) lwip_close(g_lauscher);
-    g_lauscher = -1;
-    return false;
+  if (k.port_http) {
+    g_lauscher_http = lauschen(k.port_http);
+    if (g_lauscher_http < 0 && !g_tls) return false;
   }
+  if (g_lauscher < 0 && g_lauscher_http < 0) return false;
   g_mux = xSemaphoreCreateRecursiveMutex();
   xTaskCreatePinnedToCore(task, "bcon-wss", k.task_stapel, nullptr, 3, nullptr, k.task_kern);
   return true;
+}
+
+bool sicher(int id) {
+  int i = slot_von(id);
+  return i >= 0 && g_v[i].tls;
+}
+
+bool lokal(int id) {
+  int i = slot_von(id);
+  return i >= 0 && g_v[i].lokal;
 }
 
 bool senden(int id, const uint8_t* p, size_t n, bool text) {

@@ -1,4 +1,4 @@
-// bcon_core/wss_server: schlanker wss://-Server direkt auf mbedTLS (Geraeteteil, Apache-2.0), 15.10.2026.
+// bcon_core/wss_server: schlanker wss://- und ws://-Server direkt auf mbedTLS/lwIP (Geraeteteil, Apache-2.0), 15.10.2026.
 // Ersetzt die fremde Bibliothek esp32_https_server, die auf dem Funknoten bei abgebrochenen Verbindungen
 // abstuerzte. Grundsaetze:
 //   - eigener Task, alle Sockets nicht blockierend; ein haengender Client haelt niemanden auf
@@ -25,12 +25,16 @@ struct HttpAntwort {
 };
 
 struct Konfig {
-  // Zertifikat und Schluessel: PEM (mit abschliessender Null, Laenge inkl. Null) oder DER
+  // Zertifikat und Schluessel: PEM (mit abschliessender Null, Laenge inkl. Null) oder DER.
+  // Ohne Zertifikat (nullptr) kein TLS-Port - dann nur port_http.
   const uint8_t* zert = nullptr;
   size_t zert_n = 0;
   const uint8_t* schluessel = nullptr;
   size_t schluessel_n = 0;
   uint16_t port = 443;
+  // Zusaetzlicher Klartext-Port (0 = aus), gleiche Rueckrufe: Web-Oberflaeche im Heimnetz, ACME-HTTP-01-Pruefung.
+  // Ob eine Verbindung verschluesselt ist, sagt sicher(id).
+  uint16_t port_http = 0;
   int max_verbindungen = 6;          // hoechstens kMax
   size_t puffer = 4096;              // Empfangspuffer je Verbindung (groesste Nachricht + Kopf)
   bool puffer_psram = true;          // Puffer bevorzugt im PSRAM (falls vorhanden)
@@ -61,6 +65,8 @@ bool start(const Konfig& k);
 // Nachricht an eine WebSocket-Verbindung (id aus offen()). false: keine solche Verbindung oder Sendefehler.
 bool senden(int id, const uint8_t* p, size_t n, bool text);
 void schliessen(int id);
+bool sicher(int id);  // WebSocket-Verbindung ueber TLS?
+bool lokal(int id);   // Gegenstelle im Heimnetz (private IPv4, fe80::, ULA, eigenes /64)?
 Stand stand();
 #endif
 

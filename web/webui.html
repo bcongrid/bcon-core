@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>b:con Gerät</title>
+<style>
+:root{--bg:#faf9f6;--fg:#222;--mut:#888;--card:#fff;--line:#ddd;--acc:#c44;--acc2:#fbeeee;--ok:#4a4;--warn:#b54708}
+@media (prefers-color-scheme:dark){:root{--bg:#181818;--fg:#ddd;--mut:#999;--card:#242424;--line:#444;--acc:#f77;--acc2:#3a2424;--ok:#7c7;--warn:#f79009}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 Georgia,serif}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+h1{font-size:1.15em;margin:0;color:var(--acc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand{font-size:.8em;color:var(--mut)}.brand b{color:var(--acc)}
+.pill{font-size:12px;color:var(--mut)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--acc);margin-right:4px}.dot.on{background:var(--ok)}
+nav{display:flex;gap:4px;margin-top:8px}
+nav button{border:0;background:none;color:var(--mut);padding:6px 10px;border-radius:8px;font:inherit;cursor:pointer}
+nav button.on{background:var(--acc2);color:var(--acc);font-weight:600}
+main{max-width:640px;margin:0 auto;padding:12px 16px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}
+.kv:last-child{border-bottom:0}.kv span:first-child{color:var(--mut)}.kv span:last-child{text-align:right;overflow-wrap:anywhere}
+label{display:block;font-weight:600;margin:10px 0 4px}
+.h{color:var(--mut);font-size:13px;margin:2px 0 6px}
+input,select{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+input[type=checkbox]{width:auto;transform:scale(1.3);margin-right:8px}
+.zeile{display:flex;gap:8px;align-items:center}.zeile input,.zeile select{flex:1}.zeile input[type=checkbox]{flex:none}
+button.b{font:inherit;border:1px solid var(--acc);background:var(--acc);color:var(--card);border-radius:8px;padding:8px 14px;cursor:pointer;white-space:nowrap}
+button.n{background:none;color:var(--acc)}
+.msg{font-size:14px;min-height:1.4em;margin-top:6px}.msg.ok{color:var(--ok)}.msg.f{color:var(--acc)}
+.hin{color:var(--warn);font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+<div class="top"><div><div class="brand"><b>b:con</b> Gerät</div><h1 id="name">…</h1></div>
+<span class="pill"><span class="dot" id="dot"></span><span id="ver">verbinde …</span></span></div>
+<nav><button data-s="z" class="on">Zustand</button><button data-s="e">Einstellungen</button><button data-s="k">Zugang</button></nav>
+</header>
+<main>
+<section id="s-z"><div class="card" id="zust"><div class="h">lädt …</div></div></section>
+<section id="s-e" hidden><div id="einst"></div></section>
+<section id="s-k" hidden>
+<div class="card" id="k-erst" hidden><b>Erstes Passwort setzen</b>
+<div class="h">Noch kein Passwort. Möglich für <span id="erst"></span> s nach dem Einschalten, nur aus dem Heimnetz. 10–64 Zeichen.</div>
+<input type="password" id="e1" autocomplete="new-password" placeholder="Passwort"><input type="password" id="e2" autocomplete="new-password" placeholder="wiederholen" style="margin-top:6px">
+<div style="margin-top:8px"><button class="b" id="b-erst">Setzen</button></div><div class="msg" id="m-erst"></div></div>
+<div class="card" id="k-an" hidden><b>Anmelden</b>
+<div class="zeile" style="margin-top:8px"><input type="password" id="pw" autocomplete="current-password" placeholder="Passwort"><button class="b" id="b-an">Anmelden</button></div>
+<div class="msg" id="m-an"></div></div>
+<div class="card" id="k-nein" hidden><span class="hin" id="t-nein"></span></div>
+<div class="card" id="k-drin" hidden><b>Angemeldet</b>
+<label>Passwort ändern</label>
+<input type="password" id="p0" autocomplete="current-password" placeholder="bisheriges"><input type="password" id="p1" autocomplete="new-password" placeholder="neues (10–64 Zeichen)" style="margin-top:6px"><input type="password" id="p2" autocomplete="new-password" placeholder="neues wiederholen" style="margin-top:6px">
+<div style="margin-top:8px" class="zeile"><button class="b" id="b-pw">Ändern</button><button class="b n" id="b-ab">Abmelden</button></div>
+<div class="msg" id="m-pw"></div></div>
+</section>
+</main>
+<script>
+"use strict";
+const $=i=>document.getElementById(i);
+let ws,info={},seite="z",takt=null;
+function el(t,a,...k){const e=document.createElement(t);if(a)for(const x in a){if(x[0]=="o")e[x]=a[x];else e.setAttribute(x,a[x])}for(const c of k)e.append(c);return e}
+function msg(id,ok,t){const m=$(id);m.className="msg "+(ok?"ok":"f");m.textContent=t||""}
+function tx(o){if(ws&&ws.readyState==1)ws.send(JSON.stringify(o))}
+function zeige(s){seite=s;for(const b of document.querySelectorAll("nav button"))b.classList.toggle("on",b.dataset.s==s);
+for(const x of["z","e","k"])$("s-"+x).hidden=x!=s;
+if(s=="z")tx({t:"zustand"});if(s=="e"){if(info.an)tx({t:"einst"});else{$("einst").replaceChildren(el("div",{class:"card"},el("span",{class:"hin"},"Bitte zuerst unter „Zugang“ anmelden.")))}}}
+for(const b of document.querySelectorAll("nav button"))b.onclick=()=>zeige(b.dataset.s);
+function zugang(){const i=info;$("k-erst").hidden=!(!i.pw&&i.erst>0&&i.lokal);$("erst").textContent=i.erst;
+$("k-an").hidden=!(i.pw&&!i.an&&(i.lokal||i.sicher));$("k-drin").hidden=!i.an;
+let nein="";if(!i.pw&&!(i.erst>0&&i.lokal))nein=i.lokal?"Noch kein Passwort gesetzt und das Erstfenster ist abgelaufen. Gerät neu starten, dann in den ersten 10 Minuten setzen.":"Noch kein Passwort gesetzt. Das erste Passwort geht nur aus dem Heimnetz.";
+else if(i.pw&&!i.an&&!i.lokal&&!i.sicher)nein="Anmelden nur im Heimnetz oder über https.";
+$("t-nein").textContent=nein;$("k-nein").hidden=!nein}
+function zustand(f){const c=$("zust");c.replaceChildren(...f.map(p=>el("div",{class:"kv"},el("span",0,p[0]),el("span",0,p[1]))));if(!f.length)c.append(el("div",{class:"h"},"keine Angaben"))}
+function feld(f){const id="f-"+f.k,m=el("div",{class:"msg",id:"m-"+f.k});let ein,knopf=null;
+if(f.typ=="wahl"){ein=el("select",{id});for(const w of f.w||[]){const o=el("option",{value:w},w);if(w==f.v)o.selected=true;ein.append(o)}ein.onchange=()=>tx({t:"setzen",k:f.k,v:ein.value})}
+else if(f.typ=="schalter"){ein=el("input",{type:"checkbox",id});ein.checked=f.v=="an";ein.onchange=()=>tx({t:"setzen",k:f.k,v:ein.checked?"an":"aus"})}
+else if(f.typ=="knopf"){ein=el("button",{class:"b n",id},f.v);ein.onclick=()=>{if(confirm(f.n+"?"))tx({t:"setzen",k:f.k,v:"los"})}}
+else{ein=el("input",{id,value:f.v==null?"":f.v,type:f.typ=="zahl"?"number":"text"});knopf=el("button",{class:"b"},"Übernehmen");knopf.onclick=()=>tx({t:"setzen",k:f.k,v:String(ein.value)})}
+const z=f.typ=="schalter"?el("div",{class:"zeile"},ein,el("span",0,f.v=="an"?"an":"aus")):knopf?el("div",{class:"zeile"},ein,knopf):ein;
+return el("div",0,el("label",{for:id},f.n),f.h?el("div",{class:"h"},f.h):"",z,m)}
+function einst(f){$("einst").replaceChildren(el("div",{class:"card"},...f.map(feld)));if(!f.length)$("einst").replaceChildren(el("div",{class:"card"},"keine Einstellungen"))}
+$("b-erst").onclick=()=>{const a=$("e1").value;if(a!=$("e2").value)return msg("m-erst",0,"Die beiden Eingaben unterscheiden sich.");tx({t:"erstpw",pw:a})};
+$("b-an").onclick=()=>tx({t:"anmelden",pw:$("pw").value});$("pw").onkeydown=e=>{if(e.key=="Enter")$("b-an").click()};
+$("b-pw").onclick=()=>{if($("p1").value!=$("p2").value)return msg("m-pw",0,"Die neuen Eingaben unterscheiden sich.");tx({t:"pwneu",alt:$("p0").value,neu:$("p1").value})};
+$("b-ab").onclick=()=>tx({t:"abmelden"});
+function an(d){
+if(d.t=="info"){const war=info.an;info=d;$("name").textContent=d.name;document.title=d.name+" · b:con";$("ver").textContent=(d.sicher?"https":"http")+(d.lokal?" · Heimnetz":"")+(d.an?" · angemeldet":"");zugang();if(seite=="e"&&war!==d.an)zeige("e");return}
+if(d.t=="zustand"){if(d.f)zustand(d.f);else $("zust").replaceChildren(el("span",{class:"hin"},d.text||""));return}
+if(d.t=="einst"){if(d.f)einst(d.f);return}
+if(d.t=="setzen"){const m=$("m-"+d.k);if(m){m.className="msg "+(d.ok?"ok":"f");m.textContent=d.text}if(d.ok)setTimeout(()=>tx({t:"einst"}),400);return}
+if(d.t=="anmelden"){$("pw").value="";msg("m-an",d.ok,d.text);tx({t:"hallo"});return}
+if(d.t=="erstpw"){msg("m-erst",d.ok,d.text);if(d.ok){$("e1").value=$("e2").value=""}tx({t:"hallo"});return}
+if(d.t=="pwneu"){msg("m-pw",d.ok,d.text);if(d.ok)for(const x of["p0","p1","p2"])$(x).value="";return}}
+function verbinden(){ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/ws");
+ws.onopen=()=>{$("dot").classList.add("on");tx({t:"hallo"});zeige(seite);clearInterval(takt);takt=setInterval(()=>{if(seite=="z")tx({t:"zustand"});else tx({t:"hallo"})},5000)};
+ws.onmessage=e=>{try{an(JSON.parse(e.data))}catch(x){}};
+ws.onclose=()=>{$("dot").classList.remove("on");$("ver").textContent="getrennt – neuer Versuch …";clearInterval(takt);setTimeout(verbinden,3000)}}
+verbinden();
+</script>
+</body>
+</html>
