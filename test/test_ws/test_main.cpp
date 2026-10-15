@@ -144,6 +144,28 @@ void test_anfrage() {
   TEST_ASSERT_FALSE(ws::anfrage_lesen(z, strlen(z), a));
 }
 
+void test_herkunft_eigen() {
+  ws::Anfrage a;
+  snprintf(a.host, sizeof a.host, "192.0.2.101");
+  TEST_ASSERT_TRUE(ws::herkunft_eigen(a, false));  // ohne Origin: Werkzeug
+  snprintf(a.origin, sizeof a.origin, "http://192.0.2.101");
+  TEST_ASSERT_TRUE(ws::herkunft_eigen(a, false));
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, true));  // Schema muss passen
+  snprintf(a.origin, sizeof a.origin, "http://192.0.2.10");
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, false));
+  snprintf(a.origin, sizeof a.origin, "http://192.0.2.1011");
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, false));
+  snprintf(a.origin, sizeof a.origin, "https://boese.example");
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, true));
+  snprintf(a.origin, sizeof a.origin, "null");
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, false));
+  snprintf(a.host, sizeof a.host, "[2001:DB8::1]");
+  snprintf(a.origin, sizeof a.origin, "https://[2001:db8::1]");
+  TEST_ASSERT_TRUE(ws::herkunft_eigen(a, true));
+  a.host[0] = 0;
+  TEST_ASSERT_FALSE(ws::herkunft_eigen(a, true));  // Origin ohne Host: ablehnen
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_sha1);
@@ -152,5 +174,6 @@ int main() {
   RUN_TEST(test_rahmen_unvollstaendig_und_ungueltig);
   RUN_TEST(test_kopf_bauen);
   RUN_TEST(test_anfrage);
+  RUN_TEST(test_herkunft_eigen);
   return UNITY_END();
 }

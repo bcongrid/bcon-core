@@ -190,5 +190,15 @@ bool anfrage_lesen(const char* p, size_t n, Anfrage& a) {
   return true;
 }
 
+bool herkunft_eigen(const Anfrage& a, bool tls) {
+  if (!a.origin[0]) return true;
+  const char* schema = tls ? "https://" : "http://";
+  size_t sn = strlen(schema);
+  if (strncmp(a.origin, schema, sn) != 0 || !a.host[0]) return false;
+  const char* o = a.origin + sn;
+  size_t on = strlen(o), hn = strlen(a.host);
+  return on == hn && gleich_ohne_gross(o, on, a.host);
+}
+
 }  // namespace ws
 }  // namespace bcon

@@ -50,6 +50,9 @@ struct Anfrage {
   bool upgrade = false;
 };
 bool anfrage_lesen(const char* p, size_t n, Anfrage& a);
+// Schutz gegen fremde Webseiten (Cross-Site WebSocket Hijacking): true, wenn die Anfrage von der eigenen Seite kommt
+// (Origin == http(s)://Host, Gross/klein egal) oder ohne Origin (kein Browser, z. B. Werkzeuge).
+bool herkunft_eigen(const Anfrage& a, bool tls);
 
 // Ende des HTTP-Kopfs (Position nach "\r\n\r\n") oder 0, wenn noch nicht vollstaendig.
 size_t kopf_ende(const char* p, size_t n);

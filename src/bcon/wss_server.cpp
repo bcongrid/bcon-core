@@ -138,10 +138,12 @@ void http_antworten(Verb& v, const ws::Anfrage& a) {
     schreiben(v, an.daten, an.laenge);
 }
 
-bool herkunft_ok(const char* o) {
-  if (!g_k.herkunft) return true;
-  for (const char* const* h = g_k.herkunft; *h; ++h)
-    if (!strcmp(*h, o)) return true;
+bool herkunft_ok(const ws::Anfrage& a, bool tls) {
+  if (!g_k.herkunft && !g_k.herkunft_eigen) return true;
+  if (g_k.herkunft_eigen && ws::herkunft_eigen(a, tls)) return true;
+  if (g_k.herkunft)
+    for (const char* const* h = g_k.herkunft; *h; ++h)
+      if (!strcmp(*h, a.origin)) return true;
   return false;
 }
 
@@ -172,7 +174,7 @@ void kopf_bearbeiten(int i) {
     http_antworten(v, a);
     return zu(i);
   }
-  if (!herkunft_ok(a.origin)) {
+  if (!herkunft_ok(a, v.tls)) {
     static const char kVerb[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     schreiben(v, reinterpret_cast<const uint8_t*>(kVerb), sizeof kVerb - 1);
     ++g_st.protokoll_fehler;

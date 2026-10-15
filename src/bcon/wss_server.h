@@ -42,6 +42,9 @@ struct Konfig {
   uint32_t ruhe_ms = 300000;         // WebSocket ohne Verkehr -> zu (die App schickt Pings)
   size_t reserve_intern = 40000;     // neue Verbindung nur, wenn intern so viel frei ist
   const char* const* herkunft = nullptr;  // erlaubte Origins fuer WebSocket, nullptr-terminiert; nullptr = alle
+  // true: zusaetzlich die eigene Seite (Origin == http(s)://Host) und Werkzeuge ohne Origin erlauben, alles andere
+  // ablehnen - Pflicht, sobald ueber den WebSocket etwas Schuetzenswertes geht (Web-Oberflaeche).
+  bool herkunft_eigen = false;
   uint32_t task_stapel = 10240;
   int task_kern = 0;
   void* ctx = nullptr;
