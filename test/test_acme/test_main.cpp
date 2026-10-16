@@ -173,6 +173,83 @@ void test_wartezeit() {
   TEST_ASSERT_EQUAL(24 * 3600, acme::wartezeit_s(1000));
 }
 
+void test_san_ip() {
+  uint8_t o[20];
+  const uint8_t v6[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  TEST_ASSERT_EQUAL(20, acme::san_ip(v6, 16, o));
+  const uint8_t soll6[4] = {0x30, 0x12, 0x87, 0x10};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(soll6, o, 4);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(v6, o + 4, 16);
+  const uint8_t v4[4] = {192, 0, 2, 7};
+  TEST_ASSERT_EQUAL(8, acme::san_ip(v4, 4, o));
+  const uint8_t soll4[8] = {0x30, 0x06, 0x87, 0x04, 192, 0, 2, 7};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(soll4, o, 8);
+  TEST_ASSERT_EQUAL(0, acme::san_ip(v4, 5, o));
+}
+
+void test_zeit() {  // Erwartungen: Python calendar.timegm
+  TEST_ASSERT_EQUAL_INT64(0, acme::unix_zeit(1970, 1, 1, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT64(951825600, acme::unix_zeit(2000, 2, 29, 12, 0, 0));
+  TEST_ASSERT_EQUAL_INT64(1792144800, acme::unix_zeit(2026, 10, 16, 10, 0, 0));
+  TEST_ASSERT_EQUAL_INT64(4107542400LL, acme::unix_zeit(2100, 3, 1, 0, 0, 0));
+  int64_t t = 0;
+  TEST_ASSERT_TRUE(acme::http_datum("Thu, 22 Oct 2026 18:00:00 GMT", t));
+  TEST_ASSERT_EQUAL_INT64(1792692000, t);
+  TEST_ASSERT_FALSE(acme::http_datum("Thu, 22 Okt 2026 18:00:00 GMT", t));
+  TEST_ASSERT_FALSE(acme::http_datum("Thu, 22 Oct 2026 18:00:00 CET", t));
+  TEST_ASSERT_FALSE(acme::http_datum("gestern", t));
+}
+
+void test_antwort_lesen() {
+  static char p[1024];
+  const char* a1 =
+      "HTTP/1.1 201 Created\r\nServer: nginx\r\nDate: Thu, 16 Oct 2026 10:00:00 GMT\r\n"
+      "Content-Type: application/json\r\nContent-Length: 17\r\nreplay-nonce: abc-DEF_1\r\n"
+      "Location: https://a/acme/order/1/2\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}\r\nMUELL";
+  size_t n = strlen(a1);
+  memcpy(p, a1, n + 1);
+  acme::Antwort a;
+  TEST_ASSERT_TRUE(acme::antwort_lesen(p, n, a));
+  TEST_ASSERT_EQUAL(201, a.status);
+  TEST_ASSERT_EQUAL_STRING("abc-DEF_1", a.nonce);
+  TEST_ASSERT_EQUAL_STRING("https://a/acme/order/1/2", a.location);
+  TEST_ASSERT_EQUAL_STRING("Thu, 16 Oct 2026 10:00:00 GMT", a.datum);
+  TEST_ASSERT_EQUAL_STRING("application/json", a.typ);
+  TEST_ASSERT_EQUAL(17, a.rumpf_n);
+  TEST_ASSERT_EQUAL_STRING("{\"status\":\"ok\"}\r\n", a.rumpf);
+
+  const char* a2 =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/pem-certificate-chain\r\n\r\n"
+      "5\r\n-----\r\n1a\r\nBEGIN CERTIFICATE-----\nABC\r\n0\r\n\r\n";
+  n = strlen(a2);
+  memcpy(p, a2, n + 1);
+  TEST_ASSERT_TRUE(acme::antwort_lesen(p, n, a));
+  TEST_ASSERT_EQUAL(200, a.status);
+  TEST_ASSERT_EQUAL_STRING("", a.nonce);
+  TEST_ASSERT_EQUAL_STRING("-----BEGIN CERTIFICATE-----\nABC", a.rumpf);
+  TEST_ASSERT_EQUAL(31, a.rumpf_n);
+
+  const char* a3 = "HTTP/1.1 400 Bad Request\nContent-Type: application/problem+json\n\n{\"type\":\"x\"}";
+  n = strlen(a3);
+  memcpy(p, a3, n + 1);
+  TEST_ASSERT_TRUE(acme::antwort_lesen(p, n, a));  // nur \n als Zeilenende geht auch
+  TEST_ASSERT_EQUAL(400, a.status);
+  TEST_ASSERT_EQUAL_STRING("{\"type\":\"x\"}", a.rumpf);
+
+  // kaputt: kein Status, Kopf unvollstaendig, Chunk laenger als Daten
+  const char* boese[] = {"Hallo Welt\r\n\r\n", "HTTP/1.1 200 OK\r\nDate: x\r\n", "HTTP/1.1 999 X\r\n\r\n", ""};
+  for (const char* b : boese) {
+    n = strlen(b);
+    memcpy(p, b, n + 1);
+    TEST_ASSERT_FALSE_MESSAGE(acme::antwort_lesen(p, n, a), b);
+  }
+  const char* a4 = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffff\r\nkurz";
+  n = strlen(a4);
+  memcpy(p, a4, n + 1);
+  TEST_ASSERT_TRUE(acme::antwort_lesen(p, n, a));
+  TEST_ASSERT_EQUAL(0, a.rumpf_n);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_b64url);
@@ -182,5 +259,8 @@ int main() {
   RUN_TEST(test_nutzlasten);
   RUN_TEST(test_antworten);
   RUN_TEST(test_wartezeit);
+  RUN_TEST(test_san_ip);
+  RUN_TEST(test_zeit);
+  RUN_TEST(test_antwort_lesen);
   return UNITY_END();
 }

@@ -65,6 +65,28 @@ bool pruefung_lesen(const char* j, size_t n, Pruefung& p);
 // Fehlertext aus einem Problem-Dokument (RFC 7807): "type: detail", gekuerzt.
 void problem_lesen(const char* j, size_t n, char* out, size_t cap);
 
+// subjectAltName-Wert (DER) mit genau einer IP: 30 L 87 n <ip>. ip_n 4 oder 16. Liefert Laenge (8 / 20) oder 0.
+// Selbst gebaut, weil mbedTLS 3.6 beim CSR-Schreiben laut Doku keine IP-SANs kann.
+size_t san_ip(const uint8_t* ip, size_t ip_n, uint8_t out[20]);
+
+// Zeit: B hat keine eigene Uhr -> Date-Kopf der ACME-Antworten. Unix-Sekunden (UTC).
+int64_t unix_zeit(int jahr, int monat, int tag, int std, int min, int sek);
+bool http_datum(const char* s, int64_t& t);  // "Thu, 16 Oct 2026 10:00:00 GMT"
+
+// HTTP/1.1-Antwort im Puffer zerlegen (Puffer wird veraendert: Chunked-Rumpf wird an Ort und Stelle
+// zusammengesetzt, Kopfwerte und Rumpf mit 0 abgeschlossen; puf muss n+1 Byte haben).
+// false: kein gueltiger Statuskopf oder Kopf unvollstaendig.
+struct Antwort {
+  int status = 0;
+  const char* nonce = "";     // Replay-Nonce
+  const char* location = "";  // Location
+  const char* datum = "";     // Date
+  const char* typ = "";       // Content-Type
+  char* rumpf = nullptr;
+  size_t rumpf_n = 0;
+};
+bool antwort_lesen(char* puf, size_t n, Antwort& a);
+
 // Wartezeit nach einem Fehlschlag (Zaehler ab 1): 1 h, 2 h, 4 h ... hoechstens 24 h. Schuetzt die
 // Let's-Encrypt-Grenzen (5 fehlgeschlagene Pruefungen je Stunde, 5 Zertifikate je Satz und Woche).
 uint32_t wartezeit_s(uint32_t fehlschlaege);

@@ -68,6 +68,11 @@ bool start(const Konfig& k);
 // Nachricht an eine WebSocket-Verbindung (id aus offen()). false: keine solche Verbindung oder Sendefehler.
 bool senden(int id, const uint8_t* p, size_t n, bool text);
 void schliessen(int id);
+// Neues Zertifikat ohne Neustart (z. B. ACME-Erneuerung). PEM (mit 0, Laenge inkl. 0) oder DER; mbedTLS kopiert,
+// die Puffer duerfen danach frei werden. Laufende Verbindungen behalten das alte. Ohne bisheriges Zertifikat
+// wird der TLS-Port (Konfig::port) jetzt geoeffnet. false: Zertifikat/Schluessel ungueltig oder der freie Satz
+// ist noch vom vorletzten Zertifikat belegt (spaeter erneut versuchen).
+bool zert_setzen(const uint8_t* zert, size_t zert_n, const uint8_t* schluessel, size_t schluessel_n);
 bool sicher(int id);  // WebSocket-Verbindung ueber TLS?
 bool lokal(int id);   // Gegenstelle im Heimnetz (private IPv4, fe80::, ULA, eigenes /64)?
 Stand stand();

@@ -1,6 +1,7 @@
 #include "acme.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "json_lite.h"
@@ -208,6 +209,113 @@ void problem_lesen(const char* j, size_t n, char* out, size_t cap) {
   json_text(o, "detail", det, sizeof det);
   const char* kurz = strrchr(typ, ':');  // urn:ietf:params:acme:error:rateLimited -> rateLimited
   snprintf(out, cap, "%s: %s", kurz ? kurz + 1 : typ, det);
+}
+
+size_t san_ip(const uint8_t* ip, size_t ip_n, uint8_t out[20]) {
+  if (ip_n != 4 && ip_n != 16) return 0;
+  out[0] = 0x30;                         // SEQUENCE (GeneralNames)
+  out[1] = static_cast<uint8_t>(2 + ip_n);
+  out[2] = 0x87;                         // [7] IMPLICIT iPAddress
+  out[3] = static_cast<uint8_t>(ip_n);
+  memcpy(out + 4, ip, ip_n);
+  return 4 + ip_n;
+}
+
+int64_t unix_zeit(int j, int mo, int t, int h, int mi, int s) {
+  // Tage seit 1970-01-01 (Howard Hinnant, days_from_civil)
+  j -= mo <= 2;
+  int64_t era = (j >= 0 ? j : j - 399) / 400;
+  int64_t yoe = j - era * 400;
+  int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + t - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  int64_t tage = era * 146097 + doe - 719468;
+  return tage * 86400 + h * 3600 + mi * 60 + s;
+}
+
+bool http_datum(const char* s, int64_t& t) {
+  static const char* kMon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  char wt[4], mon[4], gmt[4];
+  int tag, jahr, h, mi, se;
+  if (sscanf(s, "%3s, %d %3s %d %d:%d:%d %3s", wt, &tag, mon, &jahr, &h, &mi, &se, gmt) != 8) return false;
+  if (strcmp(gmt, "GMT") || tag < 1 || tag > 31 || jahr < 2000 || h > 23 || mi > 59 || se > 60) return false;
+  for (int m = 0; m < 12; ++m)
+    if (!strcmp(mon, kMon[m])) {
+      t = unix_zeit(jahr, m + 1, tag, h, mi, se);
+      return true;
+    }
+  return false;
+}
+
+namespace {
+bool name_ist(const char* z, size_t n, const char* name) {
+  size_t k = strlen(name);
+  if (n != k) return false;
+  for (size_t i = 0; i < n; ++i) {
+    char a = z[i], b = name[i];
+    if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+    if (a != b) return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool antwort_lesen(char* puf, size_t n, Antwort& a) {
+  a = Antwort{};
+  char* ende = puf + n;
+  char* z = puf;
+  char* zl = static_cast<char*>(memchr(z, '\n', n));
+  if (!zl || sscanf(z, "HTTP/1.%*d %d", &a.status) != 1 || a.status < 100 || a.status > 599) return false;
+  bool chunked = false;
+  long laenge = -1;
+  z = zl + 1;
+  for (;;) {
+    zl = static_cast<char*>(memchr(z, '\n', size_t(ende - z)));
+    if (!zl) return false;  // Kopf unvollstaendig
+    char* ze = zl;
+    if (ze > z && ze[-1] == '\r') --ze;
+    if (ze == z) {  // Leerzeile: Kopfende
+      z = zl + 1;
+      break;
+    }
+    char* dp = static_cast<char*>(memchr(z, ':', size_t(ze - z)));
+    if (dp) {
+      char* w = dp + 1;
+      while (w < ze && (*w == ' ' || *w == '\t')) ++w;
+      *ze = 0;  // Wert abschliessen (ueberschreibt \r oder \n)
+      size_t nn = size_t(dp - z);
+      if (name_ist(z, nn, "replay-nonce")) a.nonce = w;
+      else if (name_ist(z, nn, "location")) a.location = w;
+      else if (name_ist(z, nn, "date")) a.datum = w;
+      else if (name_ist(z, nn, "content-type")) a.typ = w;
+      else if (name_ist(z, nn, "content-length")) laenge = strtol(w, nullptr, 10);
+      else if (name_ist(z, nn, "transfer-encoding")) chunked = strstr(w, "chunked") != nullptr;
+    }
+    z = zl + 1;
+  }
+  a.rumpf = z;
+  if (!chunked) {
+    size_t da = size_t(ende - z);
+    a.rumpf_n = (laenge >= 0 && size_t(laenge) < da) ? size_t(laenge) : da;
+  } else {  // Chunks an Ort und Stelle zusammenschieben
+    char* lies = z;
+    char* schreib = z;
+    for (;;) {
+      char* nl = static_cast<char*>(memchr(lies, '\n', size_t(ende - lies)));
+      if (!nl) break;
+      unsigned long k = strtoul(lies, nullptr, 16);
+      lies = nl + 1;
+      if (k == 0 || k > size_t(ende - lies)) break;
+      memmove(schreib, lies, k);
+      schreib += k;
+      lies += k;
+      if (lies < ende && *lies == '\r') ++lies;
+      if (lies < ende && *lies == '\n') ++lies;
+    }
+    a.rumpf_n = size_t(schreib - z);
+  }
+  a.rumpf[a.rumpf_n] = 0;  // Vertrag: puf hat n+1 Byte
+  return true;
 }
 
 uint32_t wartezeit_s(uint32_t f) {

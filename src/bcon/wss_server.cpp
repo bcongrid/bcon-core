@@ -19,6 +19,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <new>
+
 #include "netz.h"
 
 namespace bcon {
@@ -35,21 +37,33 @@ struct Verb {
   bool ssl_an = false;
   bool tls = false;  // false: Klartext (Port fuer das Heimnetz / ACME-Pruefung)
   bool lokal = false;  // Gegenstelle im Heimnetz (netz::lokal); die Adresse selbst wird nicht gespeichert
+  int8_t satz = -1;    // benutzter TLS-Satz (g_satz)
   uint8_t* puf = nullptr;
   size_t n = 0;
   uint32_t t0 = 0, aktiv = 0;
 };
 
 Konfig g_k;
-Verb g_v[kMax];
+// Tabellen erst in start() anlegen (wie weg/bake): Verb und Satz haben Felder mit Startwerten UND nicht vorbelegte
+// mbedTLS-Strukturen -> globaler Konstruktor -> blieben trotz --gc-sections im Image jedes Geraets, das bcon-core
+// einbindet (Box C3: g_v = 2976 B .bss, ohne den Server je zu nutzen; gefunden 16.10.2026).
+Verb* g_v = nullptr;  // kMax Eintraege
 Stand g_st;
 int g_lauscher = -1;       // TLS
 int g_lauscher_http = -1;  // Klartext
-bool g_tls = false;
 SemaphoreHandle_t g_mux = nullptr;
-mbedtls_ssl_config g_conf;
-mbedtls_x509_crt g_crt;
-mbedtls_pk_context g_pk;
+// Zwei TLS-Saetze (Zertifikat + Schluessel + Konfiguration): zert_setzen() baut den freien Satz auf, neue
+// Verbindungen nehmen den aktiven, laufende behalten ihren; ein alter Satz wird frei, wenn ihn niemand mehr nutzt.
+struct Satz {
+  mbedtls_ssl_config conf;
+  mbedtls_x509_crt crt;
+  mbedtls_pk_context pk;
+  bool an = false;
+  int nutzer = 0;
+};
+Satz* g_satz = nullptr;  // 2 Eintraege
+int g_aktiv = -1;
+bool g_zufall_an = false;
 mbedtls_entropy_context g_ent;
 mbedtls_ctr_drbg_context g_drbg;
 
@@ -57,7 +71,7 @@ uint32_t jetzt() { return xTaskGetTickCount() * portTICK_PERIOD_MS; }
 int id_von(int i) { return (g_v[i].gen << 4) | i; }
 int slot_von(int id) {
   int i = id & 0xF;
-  if (i >= kMax || g_v[i].z != Z::Ws || g_v[i].gen != ((id >> 4) & 0xFF)) return -1;
+  if (!g_v || i >= kMax || g_v[i].z != Z::Ws || g_v[i].gen != ((id >> 4) & 0xFF)) return -1;
   return i;
 }
 
@@ -73,6 +87,19 @@ int bio_lesen(void* c, unsigned char* b, size_t n) {
   return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 
+void satz_freigeben(Satz& s) {
+  mbedtls_ssl_config_free(&s.conf);
+  mbedtls_x509_crt_free(&s.crt);
+  mbedtls_pk_free(&s.pk);
+  s.an = false;
+  s.nutzer = 0;
+}
+
+void satz_loslassen(int i) {
+  if (i < 0 || i > 1) return;
+  if (--g_satz[i].nutzer <= 0 && i != g_aktiv && g_satz[i].an) satz_freigeben(g_satz[i]);
+}
+
 // Die EINE Stelle, an der eine Verbindung endet. Rueckruf zu() nur fuer WebSocket-Verbindungen.
 void zu(int i) {
   Verb& v = g_v[i];
@@ -84,6 +111,8 @@ void zu(int i) {
     mbedtls_ssl_close_notify(&v.ssl);  // nur ein Versuch, nicht blockierend
     mbedtls_ssl_free(&v.ssl);
     v.ssl_an = false;
+    satz_loslassen(v.satz);
+    v.satz = -1;
   }
   if (v.fd >= 0) lwip_close(v.fd);
   v.fd = -1;
@@ -305,7 +334,7 @@ void annehmen(int lauscher, bool tls) {
     v.lokal = gegenstelle_lokal(a);
     if (tls) {
       mbedtls_ssl_init(&v.ssl);
-      if (mbedtls_ssl_setup(&v.ssl, &g_conf) != 0) {
+      if (g_aktiv < 0 || mbedtls_ssl_setup(&v.ssl, &g_satz[g_aktiv].conf) != 0) {
         mbedtls_ssl_free(&v.ssl);
         heap_caps_free(v.puf);
         v.puf = nullptr;
@@ -315,6 +344,8 @@ void annehmen(int lauscher, bool tls) {
       }
       mbedtls_ssl_set_bio(&v.ssl, reinterpret_cast<void*>(static_cast<intptr_t>(fd)), bio_senden, bio_lesen, nullptr);
       v.ssl_an = true;
+      v.satz = static_cast<int8_t>(g_aktiv);
+      ++g_satz[g_aktiv].nutzer;
     }
     v.fd = fd;
     v.n = 0;
@@ -392,47 +423,80 @@ int lauschen(uint16_t port) {
   return -1;
 }
 
-bool tls_einrichten(const Konfig& k) {
-  mbedtls_ssl_config_init(&g_conf);
-  mbedtls_x509_crt_init(&g_crt);
-  mbedtls_pk_init(&g_pk);
+bool zufall_einrichten() {
+  if (g_zufall_an) return true;
   mbedtls_entropy_init(&g_ent);
   mbedtls_ctr_drbg_init(&g_drbg);
   static const char kPers[] = "bcon-wss";
-  bool ok = mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_ent,
-                                  reinterpret_cast<const unsigned char*>(kPers), sizeof kPers - 1) == 0 &&
-            mbedtls_x509_crt_parse(&g_crt, k.zert, k.zert_n) == 0 &&
-            mbedtls_pk_parse_key(&g_pk, k.schluessel, k.schluessel_n, nullptr, 0, mbedtls_ctr_drbg_random,
-                                 &g_drbg) == 0 &&
-            mbedtls_ssl_config_defaults(&g_conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+  g_zufall_an = mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_ent,
+                                      reinterpret_cast<const unsigned char*>(kPers), sizeof kPers - 1) == 0;
+  return g_zufall_an;
+}
+
+// Satz s aus Zertifikat und Schluessel aufbauen. false: Satz bleibt aus.
+bool satz_bauen(Satz& s, const uint8_t* zert, size_t zert_n, const uint8_t* schl, size_t schl_n) {
+  mbedtls_ssl_config_init(&s.conf);
+  mbedtls_x509_crt_init(&s.crt);
+  mbedtls_pk_init(&s.pk);
+  s.an = true;  // ab hier freigeben noetig
+  s.nutzer = 0;
+  bool ok = zufall_einrichten() && mbedtls_x509_crt_parse(&s.crt, zert, zert_n) == 0 &&
+            mbedtls_pk_parse_key(&s.pk, schl, schl_n, nullptr, 0, mbedtls_ctr_drbg_random, &g_drbg) == 0 &&
+            mbedtls_ssl_config_defaults(&s.conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
                                         MBEDTLS_SSL_PRESET_DEFAULT) == 0;
   if (ok) {
-    mbedtls_ssl_conf_rng(&g_conf, mbedtls_ctr_drbg_random, &g_drbg);
-    ok = mbedtls_ssl_conf_own_cert(&g_conf, &g_crt, &g_pk) == 0;
+    mbedtls_ssl_conf_rng(&s.conf, mbedtls_ctr_drbg_random, &g_drbg);
+    ok = mbedtls_ssl_conf_own_cert(&s.conf, &s.crt, &s.pk) == 0;
   }
+  if (!ok) satz_freigeben(s);
   return ok;
+}
+
+// Neues Zertifikat aktivieren (Aufrufer haelt g_mux oder der Server laeuft noch nicht).
+bool zert_aktivieren(const uint8_t* zert, size_t zert_n, const uint8_t* schl, size_t schl_n) {
+  int frei = g_aktiv == 0 ? 1 : 0;
+  if (g_satz[frei].an) {
+    if (g_satz[frei].nutzer > 0) return false;  // noch Verbindungen vom vorletzten Zertifikat
+    satz_freigeben(g_satz[frei]);
+  }
+  if (!satz_bauen(g_satz[frei], zert, zert_n, schl, schl_n)) return false;
+  int alt = g_aktiv;
+  g_aktiv = frei;
+  if (alt >= 0 && g_satz[alt].an && g_satz[alt].nutzer <= 0) satz_freigeben(g_satz[alt]);
+  if (g_lauscher < 0) g_lauscher = lauschen(g_k.port);  // erstes Zertifikat: TLS-Port jetzt oeffnen
+  return g_lauscher >= 0;
 }
 
 }  // namespace
 
 bool start(const Konfig& k) {
   if (g_mux) return true;
+  if (!g_v) g_v = new (std::nothrow) Verb[kMax];
+  if (!g_satz) g_satz = new (std::nothrow) Satz[2];
+  if (!g_v || !g_satz) return false;
   g_k = k;
   if (g_k.max_verbindungen > kMax) g_k.max_verbindungen = kMax;
+  bool tls = false;
   if (k.zert && k.schluessel) {
-    if (!tls_einrichten(k)) return false;
-    g_lauscher = lauschen(k.port);
-    if (g_lauscher < 0) return false;
-    g_tls = true;
+    if (!zert_aktivieren(k.zert, k.zert_n, k.schluessel, k.schluessel_n)) return false;
+    tls = true;
   }
   if (k.port_http) {
     g_lauscher_http = lauschen(k.port_http);
-    if (g_lauscher_http < 0 && !g_tls) return false;
+    if (g_lauscher_http < 0 && !tls) return false;
   }
-  if (g_lauscher < 0 && g_lauscher_http < 0) return false;
+  if (g_lauscher < 0 && g_lauscher_http < 0 && !k.port) return false;
   g_mux = xSemaphoreCreateRecursiveMutex();
   xTaskCreatePinnedToCore(task, "bcon-wss", k.task_stapel, nullptr, 3, nullptr, k.task_kern);
   return true;
+}
+
+bool zert_setzen(const uint8_t* zert, size_t zert_n, const uint8_t* schluessel, size_t schluessel_n) {
+  if (!g_mux) return false;
+  xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+  bool ok = zert_aktivieren(zert, zert_n, schluessel, schluessel_n);
+  xSemaphoreGiveRecursive(g_mux);
+  return ok;
 }
 
 bool sicher(int id) {
