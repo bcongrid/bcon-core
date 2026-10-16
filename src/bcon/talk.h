@@ -61,6 +61,7 @@ enum Flag : uint8_t {
   kSprachbox = 0x02,   // auch speichern (Gruppenverlauf/Anrufbeantworter)
   kZielGeraet = 0x04,  // Ziel ist ein Geraet (4-Byte-Praefix), sonst eine Sprechgruppe (Base40)
   kZielName = 0x08,    // Ziel ist ein Rufname (ziel = rufname_ziel(name)), privat wie kZielGeraet
+  kEcho = 0x10,        // Rueckspielung eines Papageis (Testmodus); wird nie erneut gespiegelt
 };
 
 // Codec-Kennungen. Codec2-Modi nach codec2.h; Rahmenbytes = (Bits + 7) / 8.
