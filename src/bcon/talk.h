@@ -93,13 +93,13 @@ size_t base40_entpacken(uint64_t v, char* out, size_t cap);  // Laenge ohne Null
 bool gruppe(const char* name, uint32_t& id);                 // "ALLE", "@lage" -> id; '@' am Anfang erlaubt
 constexpr uint32_t kGruppeAlle = 1 + 40 * (12 + 40 * (12 + 40 * 5));  // "ALLE"
 
-// Rufname (16.10.2026, Nutzerin): 1-7 Zeichen A-Z, 0-9, '-'; Kleinbuchstaben werden gross. Kein Amateurfunk-
+// Rufname (16.10.2026, Nutzerin): 3-9 Zeichen A-Z, 0-9, '-'; Kleinbuchstaben werden gross. Kein Amateurfunk-
 // Rufzeichen (bcon-talk ist kein Amateurfunk) - rufname_wie_afu() erkennt die typische Form nur zum Warnen.
-// Im Rahmen steht der Name weiter Base40 in 6 B (bis 9 Zeichen, alte Eintraege bleiben lesbar).
-constexpr size_t kRufnameMax = 7;
+// Im Rahmen steht der Name Base40 in 6 B (bis 9 Zeichen, alte Eintraege bleiben lesbar).
+constexpr size_t kRufnameMin = 3, kRufnameMax = 9;
 bool rufname_normalisieren(const char* in, char* out, size_t cap);  // false = leer, zu lang, falsches Zeichen
 bool rufname_wie_afu(const char* name);  // ^([A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}$
-// Ziel "@NAME": 7 Zeichen passen nicht Base40 in 32 Bit, darum FNV-1a ueber den normalisierten Namen (nie 0).
+// Ziel "@NAME": bis 9 Zeichen passen nicht Base40 in 32 Bit, darum FNV-1a ueber den normalisierten Namen (nie 0).
 uint32_t rufname_ziel(const char* name);
 
 struct Kopf {

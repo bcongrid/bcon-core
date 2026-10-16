@@ -459,8 +459,11 @@ void test_rufname() {
   char n[8];
   TEST_ASSERT_TRUE(rufname_normalisieren("lisa-7", n, sizeof n));
   TEST_ASSERT_EQUAL_STRING("LISA-7", n);
-  TEST_ASSERT_TRUE(rufname_normalisieren("ABCDEFG", n, sizeof n));
-  TEST_ASSERT_FALSE(rufname_normalisieren("ABCDEFGH", n, sizeof n));  // 8 Zeichen
+  char n9[10];
+  TEST_ASSERT_TRUE(rufname_normalisieren("ABCDEFGHI", n9, sizeof n9));  // 9 Zeichen
+  TEST_ASSERT_FALSE(rufname_normalisieren("ABCDEFGHIJ", n9, sizeof n9));  // 10 Zeichen
+  TEST_ASSERT_FALSE(rufname_normalisieren("AB", n, sizeof n));         // 2 Zeichen
+  TEST_ASSERT_TRUE(rufname_normalisieren("ABC", n, sizeof n));
   TEST_ASSERT_FALSE(rufname_normalisieren("A.B", n, sizeof n));       // Punkt nicht erlaubt
   TEST_ASSERT_FALSE(rufname_normalisieren("", n, sizeof n));
   TEST_ASSERT_FALSE(rufname_normalisieren("JÃ¶rg", n, sizeof n));
@@ -478,7 +481,9 @@ void test_rufname() {
   TEST_ASSERT_EQUAL_UINT32(rufname_ziel("peter"), rufname_ziel("PETER"));
   TEST_ASSERT_NOT_EQUAL(rufname_ziel("PETER"), rufname_ziel("PETRA"));
   TEST_ASSERT_TRUE(rufname_ziel("ABCDEFG") != 0);
-  TEST_ASSERT_EQUAL_UINT32(0, rufname_ziel("ZU-LANG-X"));
+  TEST_ASSERT_TRUE(rufname_ziel("ZU-LANG-X") != 0);  // 9 Zeichen gueltig
+  TEST_ASSERT_EQUAL_UINT32(0, rufname_ziel("ZU-LANG-XY"));
+  TEST_ASSERT_EQUAL_UINT32(0, rufname_ziel("AB"));
 }
 
 int main(int, char**) {

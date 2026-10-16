@@ -117,7 +117,7 @@ bool gruppe(const char* name, uint32_t& id) {
 
 bool rufname_normalisieren(const char* in, char* out, size_t cap) {
   size_t n = strlen(in);
-  if (!n || n > kRufnameMax || cap <= n) return false;
+  if (n < kRufnameMin || n > kRufnameMax || cap <= n) return false;
   for (size_t i = 0; i < n; ++i) {
     char c = in[i];
     if (c >= 'a' && c <= 'z') c -= 32;
