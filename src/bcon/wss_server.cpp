@@ -135,6 +135,7 @@ bool schreiben(Verb& v, const uint8_t* p, size_t n) {
     if (r > 0) {
       p += r;
       n -= static_cast<size_t>(r);
+      t0 = jetzt();  // Frist gilt fuer Stillstand, nicht fuer die ganze Antwort (App-Dateien ~160 KB)
       continue;
     }
     if ((r != MBEDTLS_ERR_SSL_WANT_WRITE && r != MBEDTLS_ERR_SSL_WANT_READ) || jetzt() - t0 > 2000) return false;
