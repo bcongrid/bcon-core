@@ -12,6 +12,9 @@
 //                                       Schluessel 32 B (x-only) | Regionlaenge u8 | Region
 //   Typ 2 Sprache (Nr 1..250): Codec-Rahmen (feste Groesse hintereinander; Opus: je Rahmen Laenge u8 + Bytes)
 //   Typ 3 Ende  (Nr 255): Anzahl Sprachpakete u8 | Signatur 64 B
+//   Typ 4 Text  (Nr 254, Strom = Nachrichtennummer): Ziel u32 | Flags u8 | Zeit u32 | Name 6 B | Schluessel 32 B |
+//                Textlaenge u16 | Text (UTF-8) | Signatur 64 B ueber SHA-256("bcon-chat1" | Nutzlast ohne Signatur)
+//   Text-Rahmen duerfen mit ESP-NOW v2 bis 1470 B lang sein; Sprachrahmen bleiben <= 250 B (v1-Geraete hoeren mit).
 // Ursprung = erste 4 Byte des Schluessels. Weiterleiten: bcon::Flood mit origin = Ursprung, seq = seq_von().
 //
 // Signatur: BIP-340 ueber SHA-256("bcon-talk1" | Kopf-Nutzlast | je Sprachpaket i = 1..n: i u8 | Laenge u8 | Daten).
@@ -36,6 +39,10 @@ namespace talk {
 constexpr uint8_t kVersion = 1;
 constexpr size_t kKopfLen = 11;            // Rahmenkopf bis einschliesslich Nr
 constexpr size_t kMaxRahmen = 250;         // ESP-NOW v1
+constexpr size_t kMaxRahmenV2 = 1470;      // ESP-NOW v2 (nur Text-Rahmen)
+constexpr uint8_t kNrText = 254;
+constexpr size_t kTextFest = 4 + 1 + 4 + 6 + 32 + 2 + 64;  // Nutzlast ohne Text
+constexpr size_t kMaxTextV1 = kMaxRahmen - kKopfLen - kTextFest;  // 126
 constexpr size_t kMaxSprache = kMaxRahmen - kKopfLen;
 constexpr uint8_t kNrKopf = 0, kNrEnde = 255, kMaxPakete = 250;
 constexpr size_t kMaxRegion = 12;
@@ -44,12 +51,13 @@ constexpr uint32_t kNostrArt = 4420;
 constexpr size_t kNostrTeil = 1600;
 constexpr uint32_t kHoechstdauerMs = 30000;  // §7
 
-enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3 };
+enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4 };
 
 enum Flag : uint8_t {
   kNotfall = 0x01,     // Vorrang, darf eine belegte Gruppe unterbrechen
   kSprachbox = 0x02,   // auch speichern (Gruppenverlauf/Anrufbeantworter)
   kZielGeraet = 0x04,  // Ziel ist ein Geraet (4-Byte-Praefix), sonst eine Sprechgruppe (Base40)
+  kZielName = 0x08,    // Ziel ist ein Rufname (erste 6 Zeichen Base40), privat wie kZielGeraet
 };
 
 // Codec-Kennungen. Codec2-Modi nach codec2.h; Rahmenbytes = (Bits + 7) / 8.
@@ -109,6 +117,23 @@ bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r);
 inline uint32_t seq_von(const Rahmen& r) { return (uint32_t)r.strom << 8 | r.nr; }
 // Kopie fuer die Weiterleitung mit Hops + 1 (fuer Flood::on_receive). Liefert die Laenge.
 size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap);
+
+// ---- Text (Chat) --------------------------------------------------------------------------------------------
+struct Text {
+  uint32_t ziel = kGruppeAlle;
+  uint8_t flags = 0;            // kNotfall, kZielGeraet
+  uint32_t zeit = 0;
+  char name[10] = "";
+  uint8_t schluessel[32] = {};  // beim Lesen gesetzt (beim Bauen aus sk)
+  const uint8_t* text = nullptr;
+  size_t text_n = 0;
+};
+// Text-Rahmen bauen und signieren. cap begrenzt die Groesse (kMaxRahmen fuer v1, kMaxRahmenV2 fuer v2).
+// Liefert die Rahmenlaenge oder 0 (Text leer/zu lang, Name ungueltig, sk ungueltig).
+size_t text_bauen(const uint8_t sk[32], const Text& t, uint16_t nummer, uint8_t* out, size_t cap,
+                  const uint8_t* aux32 = nullptr);
+// Text-Rahmen lesen und pruefen (Signatur, Ursprung = Schluesselpraefix). t.text zeigt in den Rahmen.
+bool text_lesen(const Rahmen& r, Text& t);
 
 // Laufender Hash fuer die Strom-Signatur
 class StromHash {

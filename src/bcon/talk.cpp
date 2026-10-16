@@ -152,7 +152,7 @@ bool kopf_lesen(const uint8_t* p, size_t n, Kopf& k) {
 bool ist_talk(const uint8_t* p, size_t n) { return n >= kKopfLen && p[0] == 'b' && p[1] == 'T' && p[2] >> 4 == kVersion; }
 
 bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r) {
-  if (!ist_talk(p, n) || n > kMaxRahmen) return false;
+  if (!ist_talk(p, n) || n > kMaxRahmenV2) return false;
   r.typ = (Typ)(p[2] & 15);
   r.hops = p[3];
   r.ursprung = get32(p + 4);
@@ -161,9 +161,10 @@ bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r) {
   r.nutz = p + kKopfLen;
   r.n = n - kKopfLen;
   switch (r.typ) {
-    case kKopf: return r.nr == kNrKopf && r.n >= 49;
-    case kSprache: return r.nr >= 1 && r.nr <= kMaxPakete && r.n >= 1;
+    case kKopf: return r.nr == kNrKopf && r.n >= 49 && n <= kMaxRahmen;
+    case kSprache: return r.nr >= 1 && r.nr <= kMaxPakete && r.n >= 1 && n <= kMaxRahmen;
     case kEnde: return r.nr == kNrEnde && r.n == 65;
+    case kText: return r.nr == kNrText && r.n > kTextFest;
     default: return false;
   }
 }
@@ -173,6 +174,60 @@ size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap) {
   memcpy(out, p, n);
   if (out[3] < 255) ++out[3];
   return n;
+}
+
+// ---- Text ---------------------------------------------------------------------------------------------------
+namespace {
+void text_hash(const uint8_t* nutz, size_t n, uint8_t out[32]) {
+  Sha256 h;
+  h.update("bcon-chat1", 10);
+  h.update(nutz, n);
+  h.final(out);
+}
+}  // namespace
+
+size_t text_bauen(const uint8_t sk[32], const Text& t, uint16_t nummer, uint8_t* out, size_t cap,
+                  const uint8_t* aux32) {
+  uint64_t name;
+  if (!t.text || !t.text_n || t.text_n > 0xFFFF || !base40_packen(t.name, name, 9)) return 0;
+  size_t n = kKopfLen + kTextFest + t.text_n;
+  if (n > cap || n > kMaxRahmenV2) return 0;
+  uint8_t pk33[33];
+  if (!pubkey33(sk, pk33)) return 0;
+  uint32_t u = ursprung_von(pk33 + 1);
+  size_t o = rahmen_kopf(out, kText, 0, u, nummer, kNrText);
+  uint8_t* nutz = out + o;
+  put32(out + o, t.ziel);
+  out[o + 4] = t.flags;
+  put32(out + o + 5, t.zeit);
+  for (int i = 0; i < 6; ++i) out[o + 9 + i] = (uint8_t)(name >> (8 * i));
+  memcpy(out + o + 15, pk33 + 1, 32);
+  put16(out + o + 47, (uint16_t)t.text_n);
+  memcpy(out + o + 49, t.text, t.text_n);
+  size_t ohne_sig = 49 + t.text_n;
+  uint8_t h[32];
+  text_hash(nutz, ohne_sig, h);
+  if (!schnorr_signieren(sk, h, aux32, out + o + ohne_sig)) return 0;
+  return n;
+}
+
+bool text_lesen(const Rahmen& r, Text& t) {
+  if (r.typ != kText || r.n <= kTextFest) return false;
+  const uint8_t* p = r.nutz;
+  size_t tn = get16(p + 47);
+  if (49 + tn + 64 != r.n || !tn) return false;
+  uint64_t name = 0;
+  for (int i = 0; i < 6; ++i) name |= (uint64_t)p[9 + i] << (8 * i);
+  if (name >= 262144000000000ull) return false;
+  memcpy(t.schluessel, p + 15, 32);
+  if (ursprung_von(t.schluessel) != r.ursprung) return false;
+  uint8_t h[32];
+  text_hash(p, 49 + tn, h);
+  if (!schnorr_pruefen(t.schluessel, h, p + 49 + tn)) return false;
+  t.ziel = get32(p), t.flags = p[4], t.zeit = get32(p + 5);
+  base40_entpacken(name, t.name, sizeof t.name);
+  t.text = p + 49, t.text_n = tn;
+  return true;
 }
 
 // ---- Strom-Hash ---------------------------------------------------------------------------------------------
@@ -321,6 +376,7 @@ int Empfang::anlegen(uint32_t u, uint16_t s, uint32_t now) {
 
 int Empfang::rahmen(const Rahmen& r, uint32_t now) {
   ++st_.rahmen;
+  if (r.typ == kText) return -1;  // Text geht an text_lesen(), nicht in die Sprach-Slots
   int i = finden(r.ursprung, r.strom);
   if (i >= 0 && sl_[i].gemeldet) return -1;  // schon abgeschlossen (spaete Duplikate)
   if (r.typ == kKopf) {
@@ -348,7 +404,7 @@ int Empfang::rahmen(const Rahmen& r, uint32_t now) {
     if (!s.ende_da) s.ende_da = true, s.anzahl = r.nutz[0], memcpy(s.sig, r.nutz + 1, 64), ++st_.ende;
     return i;
   }
-  if (r.typ != kSprache) return -1;
+  if (r.typ != kSprache || r.n > kMaxSprache) return -1;
   if (s.da[r.nr]) return i;
   if (s.daten_n + r.n > cap_) {
     ++st_.kaputt;

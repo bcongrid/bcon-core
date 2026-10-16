@@ -372,6 +372,62 @@ void test_nostr_versiegelt() {
   TEST_ASSERT_EQUAL_MEMORY(kp.data(), sm.kompakt(), kp.size());
 }
 
+void test_text() {
+  Text t;
+  strcpy(t.name, "Lisa");
+  t.zeit = 1791000000;
+  const char* msg = "Hallo Funk Ã¤Ã¶Ã¼ â alles ok?";
+  t.text = reinterpret_cast<const uint8_t*>(msg), t.text_n = strlen(msg);
+  uint8_t f[kMaxRahmenV2];
+  size_t n = text_bauen(kSk, t, 0x4242, f, kMaxRahmen);
+  TEST_ASSERT_EQUAL(kKopfLen + kTextFest + strlen(msg), n);
+  Rahmen r;
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_EQUAL(kText, r.typ);
+  TEST_ASSERT_EQUAL_UINT32(0x4242FE, seq_von(r));
+  Text e;
+  TEST_ASSERT_TRUE(text_lesen(r, e));
+  TEST_ASSERT_EQUAL_STRING("LISA", e.name);
+  TEST_ASSERT_EQUAL(strlen(msg), e.text_n);
+  TEST_ASSERT_EQUAL_MEMORY(msg, e.text, e.text_n);
+  TEST_ASSERT_EQUAL_UINT32(kGruppeAlle, e.ziel);
+  TEST_ASSERT_EQUAL_UINT32(1791000000, e.zeit);
+  // Text-Rahmen gehoeren nicht in die Sprach-Slots
+  static uint8_t speicher[Empfang::kSlots * 1024];
+  Empfang em;
+  em.begin(speicher, 1024);
+  TEST_ASSERT_EQUAL(-1, em.rahmen(r, 10));
+  // verfaelscht / fremder Ursprung
+  f[n - 70] ^= 1;
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_FALSE(text_lesen(r, e));
+  f[n - 70] ^= 1;
+  f[4] ^= 1;
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_FALSE(text_lesen(r, e));
+  // Grenzen: v1 hoechstens kMaxTextV1 Byte Text, v2 laenger
+  static uint8_t lang[1400];
+  memset(lang, 'x', sizeof lang);
+  t.text = lang, t.text_n = kMaxTextV1;
+  TEST_ASSERT_EQUAL(kMaxRahmen, text_bauen(kSk, t, 1, f, kMaxRahmen));
+  t.text_n = kMaxTextV1 + 1;
+  TEST_ASSERT_EQUAL(0, text_bauen(kSk, t, 1, f, kMaxRahmen));
+  t.text_n = 1000;
+  n = text_bauen(kSk, t, 1, f, kMaxRahmenV2);
+  TEST_ASSERT_TRUE(n > kMaxRahmen);
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_TRUE(text_lesen(r, e));
+  TEST_ASSERT_EQUAL(1000, e.text_n);
+  t.text_n = 0;
+  TEST_ASSERT_EQUAL(0, text_bauen(kSk, t, 1, f, kMaxRahmenV2));
+  // Sprachrahmen ueber 250 B werden nicht angenommen
+  Sender s;
+  auto v = senden(s, kopf_std(), 10);
+  std::vector<uint8_t> gross = v[2].d;
+  gross.resize(300, 0);
+  TEST_ASSERT_FALSE(rahmen_lesen(gross.data(), gross.size(), r));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_base40);
@@ -384,5 +440,6 @@ int main(int, char**) {
   RUN_TEST(test_belegt);
   RUN_TEST(test_nostr_offen);
   RUN_TEST(test_nostr_versiegelt);
+  RUN_TEST(test_text);
   return UNITY_END();
 }
