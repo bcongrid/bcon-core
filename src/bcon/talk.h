@@ -14,6 +14,8 @@
 //   Typ 3 Ende  (Nr 255): Anzahl Sprachpakete u8 | Signatur 64 B
 //   Typ 4 Text  (Nr 254, Strom = Nachrichtennummer): Ziel u32 | Flags u8 | Zeit u32 | Name 6 B | Schluessel 32 B |
 //                Textlaenge u16 | Text (UTF-8) | Signatur 64 B ueber SHA-256("bcon-chat1" | Nutzlast ohne Signatur)
+//   Typ 5 Bake  (Nr 253, Strom = Zaehler): Name 6 B | Funkmodus u8 | Kanal u8 | Art u8 (0 Bake, 1 Ankuendigung) |
+//                Schluessel 32 B | Signatur 64 B ueber SHA-256("bcon-bake1" | Nutzlast ohne Signatur)   (116 B)
 //   Text-Rahmen duerfen mit ESP-NOW v2 bis 1470 B lang sein; Sprachrahmen bleiben <= 250 B (v1-Geraete hoeren mit).
 // Ursprung = erste 4 Byte des Schluessels. Weiterleiten: bcon::Flood mit origin = Ursprung, seq = seq_von().
 //
@@ -40,7 +42,8 @@ constexpr uint8_t kVersion = 1;
 constexpr size_t kKopfLen = 11;            // Rahmenkopf bis einschliesslich Nr
 constexpr size_t kMaxRahmen = 250;         // ESP-NOW v1
 constexpr size_t kMaxRahmenV2 = 1470;      // ESP-NOW v2 (nur Text-Rahmen)
-constexpr uint8_t kNrText = 254;
+constexpr uint8_t kNrText = 254, kNrBake = 253;
+constexpr size_t kBakeNutz = 6 + 3 + 32 + 64;
 constexpr size_t kTextFest = 4 + 1 + 4 + 6 + 32 + 2 + 64;  // Nutzlast ohne Text
 constexpr size_t kMaxTextV1 = kMaxRahmen - kKopfLen - kTextFest;  // 126
 constexpr size_t kMaxSprache = kMaxRahmen - kKopfLen;
@@ -51,7 +54,7 @@ constexpr uint32_t kNostrArt = 4420;
 constexpr size_t kNostrTeil = 1600;
 constexpr uint32_t kHoechstdauerMs = 30000;  // §7
 
-enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4 };
+enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4, kBake = 5 };
 
 enum Flag : uint8_t {
   kNotfall = 0x01,     // Vorrang, darf eine belegte Gruppe unterbrechen
@@ -134,6 +137,18 @@ size_t text_bauen(const uint8_t sk[32], const Text& t, uint16_t nummer, uint8_t*
                   const uint8_t* aux32 = nullptr);
 // Text-Rahmen lesen und pruefen (Signatur, Ursprung = Schluesselpraefix). t.text zeigt in den Rahmen.
 bool text_lesen(const Rahmen& r, Text& t);
+
+// ---- Bake (Funkmodus melden / Wechsel ankuendigen) -----------------------------------------------------------
+struct Bake {
+  char name[10] = "";
+  uint8_t modus = 0;     // Bedeutung legt das Projekt fest (bcon-talk: 0 espnow, 1 lr, 2 v2, 3 v2lr)
+  uint8_t kanal = 1;
+  uint8_t art = 0;       // 0 = regelmaessige Bake, 1 = Ankuendigung eines Wechsels (modus = neuer Modus)
+  uint8_t schluessel[32] = {};
+};
+size_t bake_bauen(const uint8_t sk[32], const Bake& b, uint16_t zaehler, uint8_t* out, size_t cap,
+                  const uint8_t* aux32 = nullptr);
+bool bake_lesen(const Rahmen& r, Bake& b);  // prueft Signatur und Ursprung
 
 // Laufender Hash fuer die Strom-Signatur
 class StromHash {

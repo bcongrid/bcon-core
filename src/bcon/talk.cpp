@@ -165,6 +165,7 @@ bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r) {
     case kSprache: return r.nr >= 1 && r.nr <= kMaxPakete && r.n >= 1 && n <= kMaxRahmen;
     case kEnde: return r.nr == kNrEnde && r.n == 65;
     case kText: return r.nr == kNrText && r.n > kTextFest;
+    case kBake: return r.nr == kNrBake && r.n == kBakeNutz;
     default: return false;
   }
 }
@@ -227,6 +228,48 @@ bool text_lesen(const Rahmen& r, Text& t) {
   t.ziel = get32(p), t.flags = p[4], t.zeit = get32(p + 5);
   base40_entpacken(name, t.name, sizeof t.name);
   t.text = p + 49, t.text_n = tn;
+  return true;
+}
+
+// ---- Bake ---------------------------------------------------------------------------------------------------
+namespace {
+void bake_hash(const uint8_t* nutz, uint8_t out[32]) {
+  Sha256 h;
+  h.update("bcon-bake1", 10);
+  h.update(nutz, kBakeNutz - 64);
+  h.final(out);
+}
+}  // namespace
+
+size_t bake_bauen(const uint8_t sk[32], const Bake& b, uint16_t zaehler, uint8_t* out, size_t cap,
+                  const uint8_t* aux32) {
+  uint64_t name;
+  if (cap < kKopfLen + kBakeNutz || !base40_packen(b.name, name, 9)) return 0;
+  uint8_t pk33[33];
+  if (!pubkey33(sk, pk33)) return 0;
+  size_t o = rahmen_kopf(out, kBake, 0, ursprung_von(pk33 + 1), zaehler, kNrBake);
+  uint8_t* p = out + o;
+  for (int i = 0; i < 6; ++i) p[i] = (uint8_t)(name >> (8 * i));
+  p[6] = b.modus, p[7] = b.kanal, p[8] = b.art;
+  memcpy(p + 9, pk33 + 1, 32);
+  uint8_t h[32];
+  bake_hash(p, h);
+  if (!schnorr_signieren(sk, h, aux32, p + 41)) return 0;
+  return o + kBakeNutz;
+}
+
+bool bake_lesen(const Rahmen& r, Bake& b) {
+  if (r.typ != kBake || r.n != kBakeNutz) return false;
+  const uint8_t* p = r.nutz;
+  uint64_t name = 0;
+  for (int i = 0; i < 6; ++i) name |= (uint64_t)p[i] << (8 * i);
+  if (name >= 262144000000000ull || ursprung_von(p + 9) != r.ursprung) return false;
+  uint8_t h[32];
+  bake_hash(p, h);
+  if (!schnorr_pruefen(p + 9, h, p + 41)) return false;
+  base40_entpacken(name, b.name, sizeof b.name);
+  b.modus = p[6], b.kanal = p[7], b.art = p[8];
+  memcpy(b.schluessel, p + 9, 32);
   return true;
 }
 
@@ -376,7 +419,7 @@ int Empfang::anlegen(uint32_t u, uint16_t s, uint32_t now) {
 
 int Empfang::rahmen(const Rahmen& r, uint32_t now) {
   ++st_.rahmen;
-  if (r.typ == kText) return -1;  // Text geht an text_lesen(), nicht in die Sprach-Slots
+  if (r.typ == kText || r.typ == kBake) return -1;  // Text/Bake gehoeren nicht in die Sprach-Slots
   int i = finden(r.ursprung, r.strom);
   if (i >= 0 && sl_[i].gemeldet) return -1;  // schon abgeschlossen (spaete Duplikate)
   if (r.typ == kKopf) {

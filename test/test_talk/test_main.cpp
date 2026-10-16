@@ -428,6 +428,33 @@ void test_text() {
   TEST_ASSERT_FALSE(rahmen_lesen(gross.data(), gross.size(), r));
 }
 
+void test_bake() {
+  Bake b;
+  strcpy(b.name, "Lisa");
+  b.modus = 3, b.kanal = 6, b.art = 1;
+  uint8_t f[kMaxRahmen];
+  size_t n = bake_bauen(kSk, b, 7, f, sizeof f);
+  TEST_ASSERT_EQUAL(kKopfLen + kBakeNutz, n);
+  TEST_ASSERT_EQUAL(116, n);
+  Rahmen r;
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_EQUAL(kBake, r.typ);
+  Bake e;
+  TEST_ASSERT_TRUE(bake_lesen(r, e));
+  TEST_ASSERT_EQUAL_STRING("LISA", e.name);
+  TEST_ASSERT_EQUAL(3, e.modus);
+  TEST_ASSERT_EQUAL(6, e.kanal);
+  TEST_ASSERT_EQUAL(1, e.art);
+  static uint8_t speicher[Empfang::kSlots * 1024];
+  Empfang em;
+  em.begin(speicher, 1024);
+  TEST_ASSERT_EQUAL(-1, em.rahmen(r, 1));
+  f[11 + 6] ^= 1;  // Modus verfaelscht
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, r));
+  TEST_ASSERT_FALSE(bake_lesen(r, e));
+  TEST_ASSERT_FALSE(rahmen_lesen(f, n - 1, r));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_base40);
@@ -441,5 +468,6 @@ int main(int, char**) {
   RUN_TEST(test_nostr_offen);
   RUN_TEST(test_nostr_versiegelt);
   RUN_TEST(test_text);
+  RUN_TEST(test_bake);
   return UNITY_END();
 }
