@@ -455,6 +455,32 @@ void test_bake() {
   TEST_ASSERT_FALSE(rahmen_lesen(f, n - 1, r));
 }
 
+void test_rufname() {
+  char n[8];
+  TEST_ASSERT_TRUE(rufname_normalisieren("lisa-7", n, sizeof n));
+  TEST_ASSERT_EQUAL_STRING("LISA-7", n);
+  TEST_ASSERT_TRUE(rufname_normalisieren("ABCDEFG", n, sizeof n));
+  TEST_ASSERT_FALSE(rufname_normalisieren("ABCDEFGH", n, sizeof n));  // 8 Zeichen
+  TEST_ASSERT_FALSE(rufname_normalisieren("A.B", n, sizeof n));       // Punkt nicht erlaubt
+  TEST_ASSERT_FALSE(rufname_normalisieren("", n, sizeof n));
+  TEST_ASSERT_FALSE(rufname_normalisieren("JÃ¶rg", n, sizeof n));
+  // AFu-Muster nur zum Warnen
+  TEST_ASSERT_TRUE(rufname_wie_afu("DL1ABC"));
+  TEST_ASSERT_TRUE(rufname_wie_afu("K1A"));
+  TEST_ASSERT_TRUE(rufname_wie_afu("9A1AA"));
+  TEST_ASSERT_TRUE(rufname_wie_afu("D2ABCD"));
+  TEST_ASSERT_TRUE(rufname_wie_afu("OE3XYZ"));
+  TEST_ASSERT_FALSE(rufname_wie_afu("LISA"));
+  TEST_ASSERT_FALSE(rufname_wie_afu("DL1ABCDE"));
+  TEST_ASSERT_FALSE(rufname_wie_afu("TALK-7"));
+  TEST_ASSERT_FALSE(rufname_wie_afu("1234"));
+  // Ziel: gross/klein gleich, verschiedene Namen verschieden, nie 0
+  TEST_ASSERT_EQUAL_UINT32(rufname_ziel("peter"), rufname_ziel("PETER"));
+  TEST_ASSERT_NOT_EQUAL(rufname_ziel("PETER"), rufname_ziel("PETRA"));
+  TEST_ASSERT_TRUE(rufname_ziel("ABCDEFG") != 0);
+  TEST_ASSERT_EQUAL_UINT32(0, rufname_ziel("ZU-LANG-X"));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_base40);
@@ -469,5 +495,6 @@ int main(int, char**) {
   RUN_TEST(test_nostr_versiegelt);
   RUN_TEST(test_text);
   RUN_TEST(test_bake);
+  RUN_TEST(test_rufname);
   return UNITY_END();
 }

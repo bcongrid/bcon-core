@@ -60,7 +60,7 @@ enum Flag : uint8_t {
   kNotfall = 0x01,     // Vorrang, darf eine belegte Gruppe unterbrechen
   kSprachbox = 0x02,   // auch speichern (Gruppenverlauf/Anrufbeantworter)
   kZielGeraet = 0x04,  // Ziel ist ein Geraet (4-Byte-Praefix), sonst eine Sprechgruppe (Base40)
-  kZielName = 0x08,    // Ziel ist ein Rufname (erste 6 Zeichen Base40), privat wie kZielGeraet
+  kZielName = 0x08,    // Ziel ist ein Rufname (ziel = rufname_ziel(name)), privat wie kZielGeraet
 };
 
 // Codec-Kennungen. Codec2-Modi nach codec2.h; Rahmenbytes = (Bits + 7) / 8.
@@ -91,6 +91,15 @@ bool base40_packen(const char* s, uint64_t& v, size_t max_zeichen);
 size_t base40_entpacken(uint64_t v, char* out, size_t cap);  // Laenge ohne Nullbyte
 bool gruppe(const char* name, uint32_t& id);                 // "ALLE", "@lage" -> id; '@' am Anfang erlaubt
 constexpr uint32_t kGruppeAlle = 1 + 40 * (12 + 40 * (12 + 40 * 5));  // "ALLE"
+
+// Rufname (16.10.2026, Nutzerin): 1-7 Zeichen A-Z, 0-9, '-'; Kleinbuchstaben werden gross. Kein Amateurfunk-
+// Rufzeichen (bcon-talk ist kein Amateurfunk) - rufname_wie_afu() erkennt die typische Form nur zum Warnen.
+// Im Rahmen steht der Name weiter Base40 in 6 B (bis 9 Zeichen, alte Eintraege bleiben lesbar).
+constexpr size_t kRufnameMax = 7;
+bool rufname_normalisieren(const char* in, char* out, size_t cap);  // false = leer, zu lang, falsches Zeichen
+bool rufname_wie_afu(const char* name);  // ^([A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}$
+// Ziel "@NAME": 7 Zeichen passen nicht Base40 in 32 Bit, darum FNV-1a ueber den normalisierten Namen (nie 0).
+uint32_t rufname_ziel(const char* name);
 
 struct Kopf {
   uint8_t codec = kCodec2_1600;

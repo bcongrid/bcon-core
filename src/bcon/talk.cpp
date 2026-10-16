@@ -115,6 +115,44 @@ bool gruppe(const char* name, uint32_t& id) {
   return true;
 }
 
+bool rufname_normalisieren(const char* in, char* out, size_t cap) {
+  size_t n = strlen(in);
+  if (!n || n > kRufnameMax || cap <= n) return false;
+  for (size_t i = 0; i < n; ++i) {
+    char c = in[i];
+    if (c >= 'a' && c <= 'z') c -= 32;
+    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    out[i] = c;
+  }
+  out[n] = 0;
+  return true;
+}
+
+bool rufname_wie_afu(const char* s) {
+  auto buch = [](char c) { return c >= 'A' && c <= 'Z'; };
+  auto zif = [](char c) { return c >= '0' && c <= '9'; };
+  size_t n = strlen(s);
+  // Praefix: 1-2 Buchstaben, Ziffer+Buchstabe oder Buchstabe+Ziffer; dann eine Ziffer; dann 1-4 Buchstaben
+  for (size_t p = 1; p <= 2 && p < n; ++p) {
+    bool pre = p == 1 ? buch(s[0]) : (buch(s[0]) && buch(s[1])) || (zif(s[0]) && buch(s[1])) || (buch(s[0]) && zif(s[1]));
+    if (!pre || !zif(s[p])) continue;
+    size_t rest = n - p - 1;
+    if (rest < 1 || rest > 4) continue;
+    bool ok = true;
+    for (size_t i = p + 1; i < n; ++i) ok = ok && buch(s[i]);
+    if (ok) return true;
+  }
+  return false;
+}
+
+uint32_t rufname_ziel(const char* name) {
+  char n[kRufnameMax + 1];
+  if (!rufname_normalisieren(name, n, sizeof n)) return 0;
+  uint32_t h = 2166136261u;
+  for (const char* p = n; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
+  return h ? h : 1;
+}
+
 uint32_t ursprung_von(const uint8_t schluessel[32]) { return get32(schluessel); }
 
 size_t kopf_schreiben(const Kopf& k, uint8_t* out, size_t cap) {
