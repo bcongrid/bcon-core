@@ -12,6 +12,8 @@
 //   setzen {k,v}              -> setzen {k, ok, text}             angemeldet
 //   pwneu {alt,neu}           -> pwneu {ok, text}                 angemeldet
 //   abmelden                  -> info
+//   kons {b}                  -> kons {ok, text}                  angemeldet; fester Befehlssatz des Geraets
+//   proto {ab}                -> proto {ab, bis, text}            angemeldet; Protokollzeilen ab Nummer ab
 // Regeln: Anmelden ueber Klartext (ws://) nur aus dem Heimnetz (netz::lokal), ueber wss:// von ueberall.
 // Fehlversuche bremsen alle Verbindungen gemeinsam: ab dem 3. Fehler 5 s, dann doppelt, hoechstens 300 s.
 #pragma once
@@ -53,6 +55,11 @@ struct Geraet {
   bool (*hash_laden)(void* ctx, passwort::Hash& h) = nullptr;
   bool (*hash_speichern)(void* ctx, const passwort::Hash& h) = nullptr;
   void (*zufall)(uint8_t* p, size_t n) = nullptr;
+  // Fernkonsole (16.10.2026): Befehl ausfuehren und genau EINEN String mit a.str(text) schreiben. false = Fehler
+  // (Text erklaert ihn). Nur feste Befehle des Geraets, kein nachgeladener Code (das bleibt signierten Skripten).
+  bool (*konsole)(void* ctx, const char* befehl, Aus& a) = nullptr;
+  // Protokoll ab Zeilennummer ab: Felder schreiben "ab":n,"bis":m,"text":"..." (bis = naechste Nummer zum Abholen).
+  void (*protokoll)(void* ctx, uint32_t ab, Aus& a) = nullptr;
   uint32_t erstfenster_ms = 600000;  // erstes Passwort nur so lange nach dem Start
   uint32_t runden = passwort::kRunden;
 };

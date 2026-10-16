@@ -39,6 +39,25 @@ static void zufall(uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; ++i) p[i] = uint8_t(i * 7 + 1);
 }
 
+static char g_befehl[128];
+static bool konsole(void*, const char* b, webui::Aus& a) {
+  snprintf(g_befehl, sizeof g_befehl, "%s", b);
+  if (!strcmp(b, "fehler")) {
+    a.str("unbekannter Befehl");
+    return false;
+  }
+  a.str("Zeile 1\nZeile \"2\"");
+  return true;
+}
+static void protokoll(void*, uint32_t ab, webui::Aus& a) {
+  a.roh("\"ab\":");
+  a.zahl(long(ab));
+  a.roh(",\"bis\":");
+  a.zahl(long(ab + 2));
+  a.roh(",\"text\":");
+  a.str("a\nb\n");
+}
+
 static webui::Kern k;
 static char out[2048];
 
@@ -59,6 +78,8 @@ void setUp() {
   g.hash_laden = laden;
   g.hash_speichern = speichern;
   g.zufall = zufall;
+  g.konsole = konsole;
+  g.protokoll = protokoll;
   g.runden = 2;  // Test schnell
   k = webui::Kern{};
   k.begin(g, 1000);
@@ -167,6 +188,29 @@ void test_kaputt() {
   TEST_ASSERT_EQUAL(0, k.nachricht(17, "{\"t\":\"zustand\"}", 15, 2000, out, 20));
 }
 
+void test_konsole_protokoll() {
+  // ohne Anmeldung: nichts (auch nicht aus dem Heimnetz)
+  TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"kons\",\"b\":\"zustand\"}", 2000), "Anmeldung noetig"));
+  TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"proto\",\"ab\":0}", 2000), "Anmeldung noetig"));
+  tx(17, "{\"t\":\"erstpw\",\"pw\":\"geheim-1234\"}", 2000);
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"kons\",\"ok\":true ,\"text\":\"Zeile 1\\u000aZeile \\\"2\\\"\"}",
+                           tx(17, "{\"t\":\"kons\",\"b\":\"zustand\"}", 2000));
+  TEST_ASSERT_EQUAL_STRING("zustand", g_befehl);
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"kons\",\"ok\":false,\"text\":\"unbekannter Befehl\"}",
+                           tx(17, "{\"t\":\"kons\",\"b\":\"fehler\"}", 2000));
+  TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"kons\"}", 2000), "Befehl fehlt"));
+  char lang[300] = "{\"t\":\"kons\",\"b\":\"";
+  memset(lang + strlen(lang), 'x', 200);
+  strcpy(lang + strlen(lang), "\"}");
+  TEST_ASSERT_NOT_NULL(strstr(tx(17, lang, 2000), "zu lang"));
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"proto\",\"ab\":42,\"bis\":44,\"text\":\"a\\u000ab\\u000a\"}",
+                           tx(17, "{\"t\":\"proto\",\"ab\":42}", 2000));
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"proto\",\"ab\":0,\"bis\":2,\"text\":\"a\\u000ab\\u000a\"}",
+                           tx(17, "{\"t\":\"proto\"}", 2000));
+  // zu kleiner Puffer: keine halbe Antwort
+  TEST_ASSERT_EQUAL(0, k.nachricht(17, "{\"t\":\"kons\",\"b\":\"zustand\"}", 26, 2000, out, 30));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_hallo_und_erstpw);
@@ -176,5 +220,6 @@ int main() {
   RUN_TEST(test_bremse_obergrenze);
   RUN_TEST(test_pwneu);
   RUN_TEST(test_kaputt);
+  RUN_TEST(test_konsole_protokoll);
   return UNITY_END();
 }

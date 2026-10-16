@@ -225,6 +225,37 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
     antwort(t, false, "Anmeldung noetig");
     return ende();
   }
+  if (!strcmp(t, "kons")) {
+    char b[128];
+    if (!feld(obj, "b", b, sizeof b)) {
+      antwort(t, false, "Befehl fehlt oder zu lang");
+      return ende();
+    }
+    if (!g_.konsole) {
+      antwort(t, false, "Konsole nicht verfuegbar");
+      return ende();
+    }
+    a.roh("{\"t\":\"kons\",\"ok\":");
+    char* ok_stelle = a.p;
+    a.roh("false,\"text\":");
+    bool ok = g_.konsole(g_.ctx, b, a);
+    a.roh("}");
+    if (ok && a.ok) memcpy(ok_stelle, "true ", 5);  // "false" -> "true " (gleiche Laenge; Leerzeichen ist gueltiges JSON)
+    return ende();
+  }
+  if (!strcmp(t, "proto")) {
+    Slice v;
+    uint32_t ab = 0;
+    if (json_get(obj, "ab", &v)) json_u32(v, &ab);
+    if (!g_.protokoll) {
+      antwort(t, false, "Protokoll nicht verfuegbar");
+      return ende();
+    }
+    a.roh("{\"t\":\"proto\",");
+    g_.protokoll(g_.ctx, ab, a);
+    a.roh("}");
+    return ende();
+  }
   if (!strcmp(t, "einst")) {
     a.roh("{\"t\":\"einst\",\"f\":[");
     if (g_.einstellungen) g_.einstellungen(g_.ctx, a);
