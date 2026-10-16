@@ -12,6 +12,7 @@ Entstanden im Umbau bcon-mbs 0.6 (Konzept `docs/umbau/KONZEPT_bcon-core_2026-10-
 |---|---|---|---|
 | store | `bcon/store.h` | `TopicLog` (Zeitreihe mit Nummern), `Kv` (Schlüssel/Wert), `FpTable` (Fingerabdrücke im RAM); FlashDB mit FAL-Port für ESP32/C3/S3 | [doc/store.md](doc/store.md) |
 | json | `bcon/json_lite.h` | JSON-Überflieger ohne Heap (Ausschnitte statt Baum) | [doc/json.md](doc/json.md) |
+| Sicherer Zugang | `bcon/noise.h`, `loch.h`, `weg.h`, `ws.h`, `wss_server.h`, `webui.h`, `passwort.h`, `netz.h`, `acme.h`, `dyndns.h` | Noise (BOLT 8), Lochstanzen, Wege, eigener wss-Server, Web-Oberfläche, IP-Zertifikat (ACME) | [doc/sicherer_zugang.md](doc/sicherer_zugang.md) |
 
 **Einbinden in ein Projekt:**
 1. `lib_deps = bcon_core=symlink://../bcon-core` (lokal nebeneinander) bzw. später per Git-Tag.
