@@ -29,6 +29,8 @@ input[type=checkbox]{width:auto;transform:scale(1.3);margin-right:8px}
 .zeile{display:flex;gap:8px;align-items:center}.zeile input,.zeile select{flex:1}.zeile input[type=checkbox]{flex:none}
 button.b{font:inherit;border:1px solid var(--acc);background:var(--acc);color:var(--card);border-radius:8px;padding:8px 14px;cursor:pointer;white-space:nowrap}
 button.n{background:none;color:var(--acc)}
+button.mini{padding:2px 8px;font-size:13px;margin-top:4px}
+.kv a{color:var(--acc);overflow-wrap:anywhere}
 .msg{font-size:14px;min-height:1.4em;margin-top:6px}.msg.ok{color:var(--ok)}.msg.f{color:var(--acc)}
 .hin{color:var(--warn);font-size:14px}
 [hidden]{display:none!important}
@@ -75,7 +77,9 @@ $("k-an").hidden=!(i.pw&&!i.an&&(i.lokal||i.sicher));$("k-drin").hidden=!i.an;
 let nein="";if(!i.pw&&!(i.erst>0&&i.lokal))nein=i.lokal?"Noch kein Passwort gesetzt und das Erstfenster ist abgelaufen. Gerät neu starten, dann in den ersten 10 Minuten setzen.":"Noch kein Passwort gesetzt. Das erste Passwort geht nur aus dem Heimnetz.";
 else if(i.pw&&!i.an&&!i.lokal&&!i.sicher)nein="Anmelden nur im Heimnetz oder über https.";
 $("t-nein").textContent=nein;$("k-nein").hidden=!nein}
-function zustand(f){const c=$("zust");c.replaceChildren(...f.map(p=>el("div",{class:"kv"},el("span",0,p[0]),el("span",0,p[1]))));if(!f.length)c.append(el("div",{class:"h"},"keine Angaben"))}
+function kopieren(u,b){const ok=()=>{b.textContent="kopiert";setTimeout(()=>b.textContent="Kopieren",1500)};if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,()=>prompt("Adresse:",u));else prompt("Adresse zum Kopieren:",u)}
+function wert(v){if(!/^https?:\/\/\S+$/.test(v))return el("span",0,v);const k=el("button",{class:"b n mini"},"Kopieren");k.onclick=()=>kopieren(v,k);const w=el("span",0,el("a",{href:v,target:"_blank",rel:"noopener"},v)," ",k);if(navigator.share){const t=el("button",{class:"b n mini"},"Teilen");t.onclick=()=>navigator.share({title:info.name||"b:con",url:v}).catch(()=>{});w.append(" ",t)}return w}
+function zustand(f){const c=$("zust");c.replaceChildren(...f.map(p=>el("div",{class:"kv"},el("span",0,p[0]),wert(p[1]))));if(!f.length)c.append(el("div",{class:"h"},"keine Angaben"))}
 function feld(f){const id="f-"+f.k,m=el("div",{class:"msg",id:"m-"+f.k});let ein,knopf=null;
 if(f.typ=="wahl"){ein=el("select",{id});for(const w of f.w||[]){const o=el("option",{value:w},w);if(w==f.v)o.selected=true;ein.append(o)}ein.onchange=()=>tx({t:"setzen",k:f.k,v:ein.value})}
 else if(f.typ=="schalter"){ein=el("input",{type:"checkbox",id});ein.checked=f.v=="an";ein.onchange=()=>tx({t:"setzen",k:f.k,v:ein.checked?"an":"aus"})}
