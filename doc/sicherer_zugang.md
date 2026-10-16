@@ -2,6 +2,8 @@
 
 Stand 16.10.2026. Überblick über die Bausteine, die vom 14. bis 16.10. entstanden sind. Hintergrund, Entscheidungen und Messungen: `bcon-mbs/docs/umbau/KONZEPT_Verschluesselter_Verbund_Noise_2026-10-14.md` (§10 Noise, §11 Lochstanzen, §15/§15a TLS-Messungen C3/S3), `bcon-mbs/docs/umbau/BAUPLAN_Lochstanzen_Verbund_2026-10-14.md`, `bcon-mbs/docs/umbau/PROTOKOLL_Dienste_und_Wege_2026-10-14.md`. Geräteseite des Dachknotens: `bcon-mesh/docs/funknoten/DACHKNOTEN_B.md`.
 
+dyndns liegt seit 16.10.2026 auf dem Zweig `warte/dyndns` (Nutzerin: nur getestete Sachen in bcon-core; dyndns zurückgestellt).
+
 Alle portablen Teile sind am PC getestet (`pio test -e native`, mit AddressSanitizer und UBSan; in WSL: `wsl ~/pio-venv/bin/pio test -e native -f <test>`).
 
 ## Übersicht
@@ -19,7 +21,6 @@ Alle portablen Teile sind am PC getestet (`pio test -e native`, mit AddressSanit
 | Web-Oberfläche | `bcon/webui.*`, `bcon/webui_seite.h`, `web/webui.html` | geräteunabhängige Seite + Protokollkern, siehe unten | `test_webui` 7/7 |
 | JSON | `bcon/json_lite.*` | dazu `json_text()`: Stringfeld **mit** Nullabschluss (`json_unescape` schließt nicht ab – am Gerät gefunden 15.10.) | `test_core` |
 | ACME | `bcon/acme.*` | portabler Teil für IP-Zertifikate, siehe unten | `test_acme` |
-| dyndns | `bcon/dyndns.*` | dyndns2-Client (deSEC, No-IP, DuckDNS, dynv6, eigener), Wartezeiten wie No-IP DUC; im Dachknoten vorerst **nicht** benutzt (Nutzerin 16.10.) | `test_dyndns` 7/7 |
 | DNS mit IPv6 | `bcon/wifi_util.*` `wifi_dns_reparieren()` | FRITZ!Box setzt per RA ihre ULA (fd00::) als ersten DNS-Server, lwIP erreicht sie nicht → IPv4-Server bzw. Gateway nach vorn; alle 10 s aufrufen | Gerätetest Relay C3 |
 
 ## wss-Server (`bcon/wss_server`)
