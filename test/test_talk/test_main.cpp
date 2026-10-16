@@ -1,0 +1,388 @@
+// Kern-Test talk: Sprechfunk-Rahmen, Sender -> Empfang (Jitterpuffer, Luecken, Signatur), Kompaktform,
+// Nostr-Teile (offen mit PLZ-Labels, versiegelt mit NIP-44).
+#include <stdio.h>
+#include <string.h>
+#include <unity.h>
+
+#include <algorithm>
+#include <vector>
+
+#include <bcon/nostr_kompakt.h>
+#include <bcon/schnorr.h>
+#include <bcon/talk.h>
+
+using namespace bcon;
+using namespace bcon::talk;
+
+namespace {
+
+uint32_t g_rng = 4711;
+uint32_t rnd() { return g_rng = g_rng * 1103515245u + 12345u; }
+void zufall(uint8_t* p, size_t n) {
+  for (size_t i = 0; i < n; ++i) p[i] = (uint8_t)(rnd() >> 16);
+}
+
+const uint8_t kSk[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                         17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+const uint8_t kSkB[32] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+                          7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 9};
+
+struct Gesendet {
+  uint32_t t;  // Sendezeit
+  std::vector<uint8_t> d;
+};
+
+// Eine Uebertragung senden: n Codec-Rahmen im Takt des Codecs. Liefert die Rahmen mit Sendezeit.
+std::vector<Gesendet> senden(Sender& s, const Kopf& k, int rahmen, std::vector<uint8_t>* kompakt = nullptr,
+                             uint16_t strom = 0x1234) {
+  std::vector<Gesendet> v;
+  uint8_t out[kMaxRahmen];
+  static uint8_t kp[16384];
+  const CodecInfo* ci = codec_info(k.codec);
+  size_t n = s.beginnen(kSk, k, strom, out, sizeof out, kompakt ? kp : nullptr, sizeof kp);
+  TEST_ASSERT_TRUE(n > 0);
+  v.push_back({0, std::vector<uint8_t>(out, out + n)});
+  v.push_back({5, std::vector<uint8_t>(out, out + n)});  // Kopf zweimal
+  uint32_t t = 0;
+  for (int i = 0; i < rahmen && !s.voll(); ++i) {
+    uint8_t r[64];
+    size_t rl = ci->rahmen_bytes ? ci->rahmen_bytes : 10 + i % 20;
+    for (size_t j = 0; j < rl; ++j) r[j] = (uint8_t)(i * 7 + j);
+    t += ci->rahmen_ms;
+    n = s.rahmen(r, rl, out, sizeof out);
+    if (n) v.push_back({t, std::vector<uint8_t>(out, out + n)});
+  }
+  n = s.rest(out, sizeof out);
+  if (n) v.push_back({t, std::vector<uint8_t>(out, out + n)});
+  n = s.ende(out, sizeof out);
+  TEST_ASSERT_TRUE(n > 0);
+  v.push_back({t + 1, std::vector<uint8_t>(out, out + n)});
+  if (kompakt) {
+    TEST_ASSERT_TRUE(s.kompakt_laenge() > 0);
+    kompakt->assign(kp, kp + s.kompakt_laenge());
+  }
+  return v;
+}
+
+struct Lauf {
+  std::vector<int> nr;        // abgespielte Pakete (0 = Luecke)
+  std::vector<uint32_t> zeit; // Abspielzeitpunkte
+  Ergebnis e{};
+  bool fertig = false;
+  std::vector<uint8_t> kompakt;
+};
+
+// Empfang simulieren: Rahmen kommen mit Verzoegerung (+ Zufall) an, verlorene werden weggelassen.
+Lauf empfangen(const std::vector<Gesendet>& v, std::vector<size_t> verlieren = {}, uint32_t jitter = 0,
+               bool verfaelschen = false) {
+  static uint8_t speicher[Empfang::kSlots * 8192];
+  Empfang em;
+  TEST_ASSERT_TRUE(em.begin(speicher, 8192, 800, 3000));
+  struct Ank {
+    uint32_t t;
+    std::vector<uint8_t> d;
+  };
+  std::vector<Ank> an;
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (std::find(verlieren.begin(), verlieren.end(), i) != verlieren.end()) continue;
+    Ank a{v[i].t + 20 + (jitter ? rnd() % jitter : 0), v[i].d};
+    if (verfaelschen && i == 4) a.d.back() ^= 1;
+    an.push_back(a);
+  }
+  std::stable_sort(an.begin(), an.end(), [](const Ank& a, const Ank& b) { return a.t < b.t; });
+  Lauf l;
+  size_t k = 0;
+  for (uint32_t now = 1; now < 60000 && !l.fertig; ++now) {
+    while (k < an.size() && an[k].t <= now) {
+      Rahmen r;
+      TEST_ASSERT_TRUE(rahmen_lesen(an[k].d.data(), an[k].d.size(), r));
+      em.rahmen(r, now);
+      ++k;
+    }
+    Ausgabe a;
+    while (em.abspielen(now, a)) l.nr.push_back(a.daten ? a.nr : 0), l.zeit.push_back(now);
+    if (em.fertig(now, l.e)) {
+      l.fertig = true;
+      uint8_t kp[16384];
+      size_t n = em.kompakt(l.e.slot, kp, sizeof kp);
+      l.kompakt.assign(kp, kp + n);
+      em.freigeben(l.e.slot);
+    }
+  }
+  return l;
+}
+
+Kopf kopf_std() {
+  Kopf k;
+  k.codec = kCodec2_1600;
+  strcpy(k.name, "Lisa");
+  strcpy(k.region, "DE101");
+  k.zeit = 1791000000;
+  return k;
+}
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void test_base40() {
+  uint64_t v;
+  char s[16];
+  TEST_ASSERT_TRUE(base40_packen("DL1ABC", v, 9));
+  base40_entpacken(v, s, sizeof s);
+  TEST_ASSERT_EQUAL_STRING("DL1ABC", s);
+  TEST_ASSERT_TRUE(base40_packen("lisa.m-9/", v, 9));
+  base40_entpacken(v, s, sizeof s);
+  TEST_ASSERT_EQUAL_STRING("LISA.M-9/", s);
+  TEST_ASSERT_FALSE(base40_packen("zehnzeichen", v, 9));
+  TEST_ASSERT_FALSE(base40_packen("Jörg", v, 9));
+  TEST_ASSERT_FALSE(base40_packen("a b", v, 9));
+  uint32_t g;
+  TEST_ASSERT_TRUE(gruppe("@alle", g));
+  TEST_ASSERT_EQUAL_UINT32(kGruppeAlle, g);
+  TEST_ASSERT_TRUE(gruppe("HELFER", g));
+  TEST_ASSERT_FALSE(gruppe("HELFERX", g));
+  TEST_ASSERT_FALSE(gruppe("@", g));
+}
+
+void test_kopf() {
+  Kopf k = kopf_std(), r;
+  k.flags = kNotfall | kSprachbox;
+  zufall(k.schluessel, 32);
+  uint8_t b[kMaxKopfNutz];
+  size_t n = kopf_schreiben(k, b, sizeof b);
+  TEST_ASSERT_EQUAL(54, n);
+  TEST_ASSERT_TRUE(kopf_lesen(b, n, r));
+  TEST_ASSERT_EQUAL_STRING("LISA", r.name);
+  TEST_ASSERT_EQUAL_STRING("DE101", r.region);
+  TEST_ASSERT_EQUAL_UINT32(kGruppeAlle, r.ziel);
+  TEST_ASSERT_EQUAL_UINT8(kNotfall | kSprachbox, r.flags);
+  TEST_ASSERT_EQUAL_MEMORY(k.schluessel, r.schluessel, 32);
+  TEST_ASSERT_FALSE(kopf_lesen(b, n - 1, r));
+  strcpy(k.region, "DE\"1");
+  TEST_ASSERT_EQUAL(0, kopf_schreiben(k, b, sizeof b));
+}
+
+void test_rahmen_format() {
+  Sender s;
+  Kopf k = kopf_std();
+  auto v = senden(s, k, 50);  // 2 s Codec2 1600 = 5 Pakete zu 400 ms
+  TEST_ASSERT_EQUAL(2 + 5 + 1, v.size());
+  Rahmen r;
+  TEST_ASSERT_TRUE(rahmen_lesen(v[2].d.data(), v[2].d.size(), r));
+  TEST_ASSERT_EQUAL(kSprache, r.typ);
+  TEST_ASSERT_EQUAL(1, r.nr);
+  TEST_ASSERT_EQUAL(80, r.n);  // 10 Rahmen zu 8 B
+  TEST_ASSERT_EQUAL(91, v[2].d.size());
+  TEST_ASSERT_TRUE(rahmen_lesen(v.back().d.data(), v.back().d.size(), r));
+  TEST_ASSERT_EQUAL(kEnde, r.typ);
+  TEST_ASSERT_EQUAL(5, r.nutz[0]);
+  // Weiterleitung zaehlt Hops hoch, Flood-Nummer eindeutig je Paket
+  uint8_t w[kMaxRahmen];
+  size_t wn = weiterleitung(v[2].d.data(), v[2].d.size(), w, sizeof w);
+  TEST_ASSERT_TRUE(rahmen_lesen(w, wn, r));
+  TEST_ASSERT_EQUAL(1, r.hops);
+  TEST_ASSERT_EQUAL_UINT32(0x123401, seq_von(r));
+  // fremde Rahmen
+  uint8_t x[20] = {'b', 'L'};
+  TEST_ASSERT_FALSE(ist_talk(x, sizeof x));
+  TEST_ASSERT_FALSE(rahmen_lesen(v[2].d.data(), 10, r));
+}
+
+void test_durchlauf() {
+  Sender s;
+  std::vector<uint8_t> kp;
+  auto v = senden(s, kopf_std(), 100, &kp);  // 4 s, 10 Pakete
+  Lauf l = empfangen(v, {}, 150);
+  TEST_ASSERT_TRUE(l.fertig);
+  TEST_ASSERT_EQUAL(10, l.nr.size());
+  for (int i = 0; i < 10; ++i) TEST_ASSERT_EQUAL(i + 1, l.nr[i]);
+  for (int i = 1; i < 10; ++i) TEST_ASSERT_EQUAL_UINT32(400, l.zeit[i] - l.zeit[i - 1]);  // gleichmaessig
+  TEST_ASSERT_TRUE(l.zeit[0] >= 400 + 800);  // erstes Paket nach Verzoegerung
+  TEST_ASSERT_TRUE(l.e.kopf_da && l.e.ende_da);
+  TEST_ASSERT_EQUAL(0, l.e.fehlend);
+  TEST_ASSERT_TRUE(l.e.signatur_ok);
+  TEST_ASSERT_EQUAL_STRING("LISA", l.e.kopf.name);
+  // Kompaktform beim Empfaenger = beim Sender (bytegleich), Signatur pruefbar
+  TEST_ASSERT_EQUAL(kp.size(), l.kompakt.size());
+  TEST_ASSERT_EQUAL_MEMORY(kp.data(), l.kompakt.data(), kp.size());
+  KompaktInfo ki;
+  TEST_ASSERT_TRUE(kompakt_lesen(kp.data(), kp.size(), ki));
+  TEST_ASSERT_TRUE(ki.signatur_ok);
+  TEST_ASSERT_EQUAL(10, ki.pakete);
+  const uint8_t* d;
+  size_t dl;
+  TEST_ASSERT_TRUE(kompakt_paket(kp.data(), kp.size(), 3, d, dl));
+  TEST_ASSERT_EQUAL(80, dl);
+  TEST_ASSERT_FALSE(kompakt_paket(kp.data(), kp.size(), 11, d, dl));
+  kp[30] ^= 1;  // Kopf verfaelscht
+  TEST_ASSERT_TRUE(kompakt_lesen(kp.data(), kp.size(), ki));
+  TEST_ASSERT_FALSE(ki.signatur_ok);
+  TEST_ASSERT_FALSE(kompakt_lesen(kp.data(), kp.size() - 1, ki));
+}
+
+void test_luecke_und_verlust() {
+  Sender s;
+  auto v = senden(s, kopf_std(), 100);
+  // Rahmen 0 (Kopf, erste Kopie) und Paket 4 (Index 2 + 3) gehen verloren
+  Lauf l = empfangen(v, {0, 5});
+  TEST_ASSERT_TRUE(l.fertig);
+  TEST_ASSERT_EQUAL(10, l.nr.size());
+  TEST_ASSERT_EQUAL(0, l.nr[3]);  // Luecke an Stelle 4
+  TEST_ASSERT_EQUAL(5, l.nr[4]);
+  TEST_ASSERT_EQUAL(1, l.e.fehlend);
+  TEST_ASSERT_TRUE(l.e.kopf_da);  // zweite Kopf-Kopie kam an
+  TEST_ASSERT_FALSE(l.e.signatur_ok);
+  KompaktInfo ki;
+  TEST_ASSERT_TRUE(kompakt_lesen(l.kompakt.data(), l.kompakt.size(), ki));
+  TEST_ASSERT_EQUAL(1, ki.fehlend);
+  // Ende verloren: Abschluss ueber Stille
+  l = empfangen(v, {v.size() - 1});
+  TEST_ASSERT_TRUE(l.fertig);
+  TEST_ASSERT_FALSE(l.e.ende_da);
+  TEST_ASSERT_EQUAL(10, l.e.pakete);
+}
+
+void test_verfaelscht() {
+  Sender s;
+  auto v = senden(s, kopf_std(), 100);
+  Lauf l = empfangen(v, {}, 0, true);
+  TEST_ASSERT_TRUE(l.fertig);
+  TEST_ASSERT_EQUAL(0, l.e.fehlend);
+  TEST_ASSERT_FALSE(l.e.signatur_ok);
+}
+
+void test_hoechstdauer_und_opus() {
+  Sender s;
+  auto v = senden(s, kopf_std(), 2000);  // 80 s gewuenscht, nach 30 s Schluss
+  TEST_ASSERT_TRUE(s.dauer_ms() == kHoechstdauerMs);
+  TEST_ASSERT_EQUAL(75, s.pakete());
+  Kopf k = kopf_std();
+  k.codec = kOpus8k;
+  std::vector<uint8_t> kp;
+  v = senden(s, k, 50, &kp);  // 1 s Opus in 20-ms-Rahmen variabler Groesse
+  TEST_ASSERT_TRUE(s.pakete() >= 5);  // volle Pakete werden frueher abgeschickt
+  Lauf l = empfangen(v, {}, 100);
+  TEST_ASSERT_TRUE(l.e.signatur_ok);
+  TEST_ASSERT_EQUAL_MEMORY(kp.data(), l.kompakt.data(), kp.size());
+  uint8_t out[kMaxRahmen], r[300] = {};
+  Kopf kk = kopf_std();
+  TEST_ASSERT_TRUE(s.beginnen(kSk, kk, 1, out, sizeof out) > 0);
+  TEST_ASSERT_EQUAL(0, s.rahmen(r, 7, out, sizeof out));  // Codec2 1600 hat 8-B-Rahmen
+  kk.codec = 0x77;
+  TEST_ASSERT_EQUAL(0, s.beginnen(kSk, kk, 1, out, sizeof out));  // unbekannter Codec
+}
+
+void test_belegt() {
+  static uint8_t speicher[Empfang::kSlots * 4096];
+  Empfang em;
+  TEST_ASSERT_TRUE(em.begin(speicher, 4096));
+  Sender s;
+  auto v = senden(s, kopf_std(), 20);
+  Rahmen r;
+  rahmen_lesen(v[0].d.data(), v[0].d.size(), r);
+  em.rahmen(r, 100);
+  TEST_ASSERT_TRUE(em.belegt(kGruppeAlle, 200));
+  TEST_ASSERT_FALSE(em.belegt(kGruppeAlle, 200, s.ursprung()));  // eigener Strom zaehlt nicht
+  uint32_t g;
+  gruppe("LAGE", g);
+  TEST_ASSERT_FALSE(em.belegt(g, 200));
+  TEST_ASSERT_FALSE(em.belegt(kGruppeAlle, 5000));  // Stille
+  // Kopf mit fremdem Ursprung wird abgewiesen
+  std::vector<uint8_t> f = v[0].d;
+  f[4] ^= 1;
+  rahmen_lesen(f.data(), f.size(), r);
+  TEST_ASSERT_EQUAL(-1, em.rahmen(r, 300));
+}
+
+void test_nostr_offen() {
+  Sender s;
+  std::vector<uint8_t> kp;
+  senden(s, kopf_std(), 750, &kp);  // 30 s Codec2 1600 = ca. 6 KB -> 4 Teile
+  uint8_t teile = nostr_teile(kp.size());
+  TEST_ASSERT_EQUAL(4, teile);
+  static uint8_t arbeit[kNostrArbeit], sammel[16384], teilbuf[2048];
+  NostrSammler sm;
+  sm.begin(sammel, sizeof sammel);
+  bool komplett = false;
+  for (int i = teile - 1; i >= 0; --i) {  // Reihenfolge egal
+    NostrTeil t;
+    t.kompakt = kp.data(), t.kompakt_n = kp.size(), t.teil = (uint8_t)i, t.zeit = 1791000123, t.region = "DE101";
+    char ev[4096];
+    size_t n = nostr_event(t, kSkB, zufall, ev, sizeof ev, arbeit, sizeof arbeit);
+    TEST_ASSERT_TRUE(n > 0 && n <= 3800);
+    TEST_ASSERT_NOT_NULL(strstr(ev, "[\"l\",\"DE10\",\"bcon.plz\"]"));
+    // Event ist gueltiges NIP-01 (ID neu berechnet, Signatur)
+    uint8_t k[4096], id[32];
+    size_t kn = kompakt_aus_json(ev, n, k, sizeof k);
+    TEST_ASSERT_TRUE(kn > 0);
+    TEST_ASSERT_TRUE(kompakt_id_pruefen(k, kn, id));
+    KompaktKopf kk;
+    TEST_ASSERT_TRUE(kompakt_kopf(k, kn, kk));
+    TEST_ASSERT_EQUAL_UINT32(kNostrArt, kk.kind);
+    TEST_ASSERT_TRUE(schnorr_pruefen(kk.pubkey, kk.id, kk.sig));
+    NostrTeilInfo ti;
+    long dn = nostr_teil_lesen(ev, n, nullptr, ti, teilbuf, sizeof teilbuf, arbeit, sizeof arbeit);
+    TEST_ASSERT_TRUE(dn > 0);
+    TEST_ASSERT_FALSE(ti.versiegelt);
+    TEST_ASSERT_EQUAL(i, ti.teil);
+    komplett = sm.teil(ti, teilbuf, (size_t)dn);
+    if (i) TEST_ASSERT_FALSE(komplett);
+    if (i == 2) TEST_ASSERT_FALSE(sm.teil(ti, teilbuf, (size_t)dn - 1));  // falsche Teilgroesse
+  }
+  TEST_ASSERT_TRUE(komplett);
+  TEST_ASSERT_EQUAL(kp.size(), sm.laenge());
+  TEST_ASSERT_EQUAL_MEMORY(kp.data(), sm.kompakt(), kp.size());
+  KompaktInfo ki;
+  TEST_ASSERT_TRUE(kompakt_lesen(sm.kompakt(), sm.laenge(), ki));
+  TEST_ASSERT_TRUE(ki.signatur_ok);
+  TEST_ASSERT_EQUAL(75, ki.pakete);
+}
+
+void test_nostr_versiegelt() {
+  Sender s;
+  std::vector<uint8_t> kp;
+  Kopf k = kopf_std();
+  k.flags = kZielGeraet;
+  senden(s, k, 750, &kp);
+  uint8_t pk33[33];
+  TEST_ASSERT_TRUE(pubkey33(kSk, pk33));  // Empfaenger: Geraet mit kSk
+  static uint8_t arbeit[kNostrArbeit], sammel[16384], teilbuf[2048];
+  NostrSammler sm;
+  sm.begin(sammel, sizeof sammel);
+  bool komplett = false;
+  for (uint8_t i = 0; i < nostr_teile(kp.size()); ++i) {
+    NostrTeil t;
+    t.kompakt = kp.data(), t.kompakt_n = kp.size(), t.teil = i, t.zeit = 1791000123, t.region = "DE101";
+    t.an = pk33 + 1;
+    char ev[4096];
+    size_t n = nostr_event(t, kSkB, zufall, ev, sizeof ev, arbeit, sizeof arbeit);
+    TEST_ASSERT_TRUE(n > 0 && n <= 3800);
+    TEST_ASSERT_NULL(strstr(ev, "bcon.plz"));  // versiegelt: keine Region
+    NostrTeilInfo ti;
+    TEST_ASSERT_EQUAL(-1, nostr_teil_lesen(ev, n, nullptr, ti, teilbuf, sizeof teilbuf, arbeit, sizeof arbeit));
+    TEST_ASSERT_TRUE(nostr_teil_lesen(ev, n, kSkB, ti, teilbuf, sizeof teilbuf, arbeit, sizeof arbeit) < 0);
+    long dn = nostr_teil_lesen(ev, n, kSk, ti, teilbuf, sizeof teilbuf, arbeit, sizeof arbeit);
+    TEST_ASSERT_TRUE(dn > 0);
+    TEST_ASSERT_TRUE(ti.versiegelt);
+    komplett = sm.teil(ti, teilbuf, (size_t)dn);
+  }
+  TEST_ASSERT_TRUE(komplett);
+  TEST_ASSERT_EQUAL_MEMORY(kp.data(), sm.kompakt(), kp.size());
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_base40);
+  RUN_TEST(test_kopf);
+  RUN_TEST(test_rahmen_format);
+  RUN_TEST(test_durchlauf);
+  RUN_TEST(test_luecke_und_verlust);
+  RUN_TEST(test_verfaelscht);
+  RUN_TEST(test_hoechstdauer_und_opus);
+  RUN_TEST(test_belegt);
+  RUN_TEST(test_nostr_offen);
+  RUN_TEST(test_nostr_versiegelt);
+  return UNITY_END();
+}
