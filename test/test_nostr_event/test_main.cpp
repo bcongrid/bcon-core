@@ -1,0 +1,118 @@
+// Kern-Test nostr_event (17.10.2026): ID gegen Python-Referenz (tools/nostr_event_ref.py, NIP-01 unabhaengig
+// gerechnet), gebautes Event gegen nostr_kompakt (ID neu berechnet) und bcon::schnorr (Signatur), Grenzen.
+#include <stdio.h>
+#include <string.h>
+
+#include <bcon/nostr_event.h>
+#include <bcon/nostr_kompakt.h>
+#include <bcon/schnorr.h>
+#include <unity.h>
+
+void setUp() {}
+void tearDown() {}
+
+static const char* kInhaltA = "Anna \"sicher\"\n\\ \xC3\xA4\xC3\xB6\xC3\xBC \t\x01 Ende";
+
+using bcon::NostrEvent;
+using bcon::NostrTag;
+
+static const NostrTag kTagsA[] = {
+    {{"L", "bcon.plz"}, 2},
+    {{"l", "DE10115", "bcon.plz"}, 3},
+    {{"expiration", "1702592000"}, 2},
+    {{"n"}, 1},
+};
+
+static NostrEvent eventA() {
+  NostrEvent e;
+  e.created_at = 1700000000;
+  e.kind = 4430;
+  e.tags = kTagsA;
+  e.ntags = 4;
+  e.content = kInhaltA;
+  return e;
+}
+
+static void hex32(const uint8_t* b, char* out) { bcon::nostr_hex32(b, out); }
+
+void test_id_referenz() {
+  uint8_t pk[32], id[32];
+  for (int i = 0; i < 32; ++i) pk[i] = (uint8_t)(i + 1);
+  char h[65];
+  bcon::nostr_id(pk, eventA(), id);
+  hex32(id, h);
+  TEST_ASSERT_EQUAL_STRING("05e26b82ece3939ac899c04899ba24cb2a019015a47db4b2cc2ba559f6b04a92", h);
+  NostrEvent leer;
+  leer.created_at = 0;
+  leer.kind = 1;
+  bcon::nostr_id(pk, leer, id);
+  hex32(id, h);
+  TEST_ASSERT_EQUAL_STRING("966b9d0886663b28039287042d031e88de1490314a479d6dd771ed25f75d0286", h);
+}
+
+void test_bauen_kompakt_signatur() {
+  uint8_t sk[32];
+  for (int i = 0; i < 32; ++i) sk[i] = (uint8_t)(0x11 + i);
+  char out[1024];
+  uint8_t id[32];
+  size_t n = bcon::nostr_event_bauen(sk, eventA(), nullptr, out, sizeof out, id);
+  TEST_ASSERT_GREATER_THAN(0, n);
+  TEST_ASSERT_EQUAL(strlen(out), n);
+  // ueber den Codec: ID neu rechnen (eigene, unabhaengige Serialisierung im Codec) und Kopf lesen
+  uint8_t k[1024];
+  size_t kn = bcon::kompakt_aus_json(out, n, k, sizeof k);
+  TEST_ASSERT_GREATER_THAN(0, kn);
+  uint8_t id2[32];
+  TEST_ASSERT_TRUE(bcon::kompakt_id_pruefen(k, kn, id2));
+  TEST_ASSERT_EQUAL_MEMORY(id, id2, 32);
+  bcon::KompaktKopf kopf;
+  TEST_ASSERT_TRUE(bcon::kompakt_kopf(k, kn, kopf));
+  TEST_ASSERT_EQUAL_UINT32(4430, kopf.kind);
+  TEST_ASSERT_EQUAL_UINT32(1700000000, kopf.created_at);
+  TEST_ASSERT_TRUE(bcon::schnorr_pruefen(kopf.pubkey, kopf.id, kopf.sig));
+  // Rueckweg Codec -> JSON muss bytegleich sein (kanonische Feldreihenfolge, gleiche Maskierung)
+  char rueck[1024];
+  size_t rn = bcon::json_aus_kompakt(k, kn, rueck, sizeof rueck);
+  TEST_ASSERT_EQUAL(n, rn);
+  TEST_ASSERT_EQUAL_STRING(out, rueck);
+  // Manipulation faellt auf
+  out[n - 5] = out[n - 5] == '0' ? '1' : '0';
+  kn = bcon::kompakt_aus_json(out, n, k, sizeof k);
+  TEST_ASSERT_TRUE(kn == 0 || !bcon::kompakt_kopf(k, kn, kopf) || !bcon::schnorr_pruefen(kopf.pubkey, kopf.id, kopf.sig));
+}
+
+void test_grenzen() {
+  uint8_t sk[32];
+  for (int i = 0; i < 32; ++i) sk[i] = (uint8_t)(0x11 + i);
+  char out[1024];
+  size_t n = bcon::nostr_event_bauen(sk, eventA(), nullptr, out, sizeof out);
+  TEST_ASSERT_GREATER_THAN(0, n);
+  char knapp[1024];
+  TEST_ASSERT_EQUAL(n, bcon::nostr_event_bauen(sk, eventA(), nullptr, knapp, n + 1));   // genau passend
+  TEST_ASSERT_EQUAL(0, bcon::nostr_event_bauen(sk, eventA(), nullptr, knapp, n));       // ein Byte zu wenig
+  NostrTag zuviel[] = {{{"a", "b", "c", "d"}, 5}};
+  NostrEvent e = eventA();
+  e.tags = zuviel;
+  e.ntags = 1;
+  TEST_ASSERT_EQUAL(0, bcon::nostr_event_bauen(sk, e, nullptr, out, sizeof out));
+  uint8_t null[32] = {};
+  TEST_ASSERT_EQUAL(0, bcon::nostr_event_bauen(null, eventA(), nullptr, out, sizeof out));   // ungueltiger Schluessel
+}
+
+void test_text() {
+  char o[64];
+  TEST_ASSERT_EQUAL(14, bcon::nostr_text("a\"b\\c\nd\t", o, sizeof o));
+  TEST_ASSERT_EQUAL_STRING("\"a\\\"b\\\\c\\nd\\t\"", o);
+  TEST_ASSERT_EQUAL(14, bcon::nostr_text("a\"b\\c\nd\t", nullptr, 0));
+  TEST_ASSERT_EQUAL(0, bcon::nostr_text("a\"b\\c\nd\t", o, 14));
+  TEST_ASSERT_EQUAL(2, bcon::nostr_text("", o, sizeof o));
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_id_referenz);
+  RUN_TEST(test_bauen_kompakt_signatur);
+  RUN_TEST(test_grenzen);
+  RUN_TEST(test_text);
+  return UNITY_END();
+}

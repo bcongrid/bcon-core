@@ -1,0 +1,46 @@
+// bcon_core/nostr_event: Nostr-Event bauen und signieren (NIP-01), projektneutral, portabel (Apache-2.0).
+// 17.10.2026: Bisher gab es vier Spezialfassungen (talk Art 4420, mbs aus TLV, AUTH 22242 in Station und Relay,
+// intern in nostr_kompakt). Dieser Baustein ist die gemeinsame Fassung fuer Box, Station, Relay und talk.
+//
+// Kanonische Form nach NIP-01: [0,"<pubkey hex>",created_at,kind,[[...],...],"<content>"], ID = SHA-256 darueber,
+// Signatur BIP-340 (bcon::schnorr) ueber die ID. Strings werden wie in NIP-01 maskiert: nur \" \\ \n \r \t \b \f,
+// alles andere (auch UTF-8) unveraendert - dieselbe Regel wie nostr_kompakt, damit IDs uebereinstimmen.
+// Kein Heap: der Aufrufer stellt den Ausgabepuffer, die ID wird im Durchlauf gehasht.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace bcon {
+
+// Ein Tag mit 1..4 Werten, z. B. {{"l", "DE10", "bcon.plz"}, 3}.
+struct NostrTag {
+  const char* w[4];
+  uint8_t n;
+};
+
+struct NostrEvent {
+  uint32_t created_at = 0;
+  uint32_t kind = 1;
+  const NostrTag* tags = nullptr;
+  size_t ntags = 0;
+  const char* content = "";
+};
+
+// NIP-01-ID des Events fuer den x-only-Schluessel pubkey.
+void nostr_id(const uint8_t pubkey[32], const NostrEvent& e, uint8_t id[32]);
+
+// Signiert e mit dem privaten Schluessel sk und schreibt das Event-Objekt
+//   {"id":"..","pubkey":"..","created_at":..,"kind":..,"tags":[..],"content":"..","sig":".."}
+// nach out (mit 0 abgeschlossen). aux32: Hilfszufall fuer BIP-340 (darf nullptr sein).
+// Liefert die Laenge ohne Nullbyte oder 0 (Puffer zu klein, ungueltiger Schluessel, mehr als 4 Werte je Tag).
+size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_t* aux32, char* out, size_t cap,
+                         uint8_t id_out[32] = nullptr);
+
+// String als JSON nach NIP-01 maskiert in Anfuehrungszeichen schreiben ("..."). Liefert die Laenge ohne
+// Nullbyte oder 0, wenn out zu klein ist (out == nullptr: nur Laenge berechnen).
+size_t nostr_text(const char* s, char* out, size_t cap);
+
+// 32 Byte als 64 Hex-Zeichen (Kleinbuchstaben) plus Nullbyte.
+void nostr_hex32(const uint8_t b[32], char out[65]);
+
+}  // namespace bcon

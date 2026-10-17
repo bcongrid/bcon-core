@@ -1,0 +1,163 @@
+#include "nostr_event.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "schnorr.h"
+#include "sha256.h"
+
+namespace bcon {
+
+namespace {
+
+// Schreibt wahlweise in einen Puffer und/oder in einen SHA-256 (fuer die ID im selben Durchlauf).
+class Ziel {
+ public:
+  Ziel(char* out, size_t cap, Sha256* h) : out_(out), cap_(cap), h_(h) {}
+  void put(const char* s, size_t k) {
+    if (h_) h_->update(s, k);
+    if (out_ && n_ + k < cap_) memcpy(out_ + n_, s, k);
+    n_ += k;
+  }
+  void put(const char* s) { put(s, strlen(s)); }
+  void hex(const uint8_t* b, size_t k) {
+    static const char z[] = "0123456789abcdef";
+    char t[2];
+    for (size_t i = 0; i < k; ++i) {
+      t[0] = z[b[i] >> 4];
+      t[1] = z[b[i] & 15];
+      put(t, 2);
+    }
+  }
+  void zahl(uint32_t v) {
+    char t[12];
+    int k = snprintf(t, sizeof t, "%lu", (unsigned long)v);
+    put(t, (size_t)k);
+  }
+  // NIP-01: nur \" \\ \n \r \t \b \f maskieren, alles andere unveraendert (wie nostr_kompakt)
+  void text(const char* s) {
+    size_t k = strlen(s);
+    put("\"", 1);
+    size_t a = 0;
+    for (size_t i = 0; i < k; ++i) {
+      const char* e = nullptr;
+      switch (s[i]) {
+        case '"': e = "\\\""; break;
+        case '\\': e = "\\\\"; break;
+        case '\n': e = "\\n"; break;
+        case '\r': e = "\\r"; break;
+        case '\t': e = "\\t"; break;
+        case '\b': e = "\\b"; break;
+        case '\f': e = "\\f"; break;
+        default: break;
+      }
+      if (e) {
+        put(s + a, i - a);
+        put(e);
+        a = i + 1;
+      }
+    }
+    put(s + a, k - a);
+    put("\"", 1);
+  }
+  size_t laenge() const { return n_; }
+  bool passt() const { return n_ < cap_; }
+
+ private:
+  char* out_;
+  size_t cap_, n_ = 0;
+  Sha256* h_;
+};
+
+bool tags_gueltig(const NostrEvent& e) {
+  for (size_t t = 0; t < e.ntags; ++t) {
+    if (e.tags[t].n > 4) return false;
+    for (uint8_t w = 0; w < e.tags[t].n; ++w)
+      if (!e.tags[t].w[w]) return false;
+  }
+  return e.content != nullptr;
+}
+
+void tags_schreiben(const NostrEvent& e, Ziel& z) {
+  z.put("[", 1);
+  for (size_t t = 0; t < e.ntags; ++t) {
+    if (t) z.put(",", 1);
+    z.put("[", 1);
+    for (uint8_t w = 0; w < e.tags[t].n; ++w) {
+      if (w) z.put(",", 1);
+      z.text(e.tags[t].w[w]);
+    }
+    z.put("]", 1);
+  }
+  z.put("]", 1);
+}
+
+}  // namespace
+
+void nostr_id(const uint8_t pubkey[32], const NostrEvent& e, uint8_t id[32]) {
+  Sha256 h;
+  Ziel z(nullptr, 0, &h);
+  z.put("[0,\"", 4);
+  z.hex(pubkey, 32);
+  z.put("\",", 2);
+  z.zahl(e.created_at);
+  z.put(",", 1);
+  z.zahl(e.kind);
+  z.put(",", 1);
+  tags_schreiben(e, z);
+  z.put(",", 1);
+  z.text(e.content ? e.content : "");
+  z.put("]", 1);
+  h.final(id);
+}
+
+size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_t* aux32, char* out, size_t cap,
+                         uint8_t id_out[32]) {
+  if (!out || !cap || !tags_gueltig(e)) return 0;
+  // Schluessel: x-only aus sk (Signatur ueber eine Null-Nachricht liefert pk; danach die echte Signatur)
+  uint8_t pk[32], sig[64], id[32];
+  uint8_t null32[32] = {};
+  if (!schnorr_signieren(sk, null32, nullptr, sig, pk)) return 0;
+  nostr_id(pk, e, id);
+  if (!schnorr_signieren(sk, id, aux32, sig)) return 0;
+  Ziel z(out, cap, nullptr);
+  z.put("{\"id\":\"");
+  z.hex(id, 32);
+  z.put("\",\"pubkey\":\"");
+  z.hex(pk, 32);
+  z.put("\",\"created_at\":");
+  z.zahl(e.created_at);
+  z.put(",\"kind\":");
+  z.zahl(e.kind);
+  z.put(",\"tags\":");
+  tags_schreiben(e, z);
+  z.put(",\"content\":");
+  z.text(e.content);
+  z.put(",\"sig\":\"");
+  z.hex(sig, 64);
+  z.put("\"}");
+  if (!z.passt()) return 0;
+  out[z.laenge()] = 0;
+  if (id_out) memcpy(id_out, id, 32);
+  return z.laenge();
+}
+
+size_t nostr_text(const char* s, char* out, size_t cap) {
+  Ziel z(out, out ? cap : 0, nullptr);
+  z.text(s ? s : "");
+  if (!out) return z.laenge();
+  if (!z.passt()) return 0;
+  out[z.laenge()] = 0;
+  return z.laenge();
+}
+
+void nostr_hex32(const uint8_t b[32], char out[65]) {
+  static const char z[] = "0123456789abcdef";
+  for (int i = 0; i < 32; ++i) {
+    out[2 * i] = z[b[i] >> 4];
+    out[2 * i + 1] = z[b[i] & 15];
+  }
+  out[64] = 0;
+}
+
+}  // namespace bcon
