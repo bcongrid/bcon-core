@@ -152,7 +152,7 @@ void test_kopf() {
   zufall(k.schluessel, 32);
   uint8_t b[kMaxKopfNutz];
   size_t n = kopf_schreiben(k, b, sizeof b);
-  TEST_ASSERT_EQUAL(54, n);
+  TEST_ASSERT_EQUAL(56, n);  // mit Gruppe
   TEST_ASSERT_TRUE(kopf_lesen(b, n, r));
   TEST_ASSERT_EQUAL_STRING("LISA", r.name);
   TEST_ASSERT_EQUAL_STRING("DE101", r.region);
@@ -486,6 +486,82 @@ void test_rufname() {
   TEST_ASSERT_EQUAL_UINT32(0, rufname_ziel("AB"));
 }
 
+void test_ausbau() {
+  // Kopf mit Gruppe und Prioritaet; alter Kopf ohne Gruppe bleibt lesbar
+  Kopf k = kopf_std(), r;
+  k.gruppe = 4711;
+  k.flags = mit_prio(k.flags, 2);
+  TEST_ASSERT_EQUAL(2, prio_von(k.flags));
+  TEST_ASSERT_TRUE(k.flags & kNotfall);
+  zufall(k.schluessel, 32);
+  uint8_t b[kMaxKopfNutz];
+  size_t n = kopf_schreiben(k, b, sizeof b);
+  TEST_ASSERT_TRUE(kopf_lesen(b, n, r));
+  TEST_ASSERT_EQUAL_UINT16(4711, r.gruppe);
+  TEST_ASSERT_EQUAL(2, prio_von(r.flags));
+  TEST_ASSERT_TRUE(kopf_lesen(b, n - 2, r));  // Form ohne Gruppe (aelteres Postfach)
+  TEST_ASSERT_EQUAL_UINT16(0, r.gruppe);
+  TEST_ASSERT_EQUAL(0, prio_von(mit_prio(k.flags, 0)));
+  TEST_ASSERT_FALSE(mit_prio(k.flags, 1) & kNotfall);
+
+  // TTL: eigener Wert im Rahmen, Weiterleiten verringert, Grenze greift, 0 = Schluss, Notruf immer
+  ttl_setzen(3);
+  Sender s;
+  auto v = senden(s, kopf_std(), 10);
+  ttl_setzen(kTtlStandard);
+  Rahmen rr;
+  TEST_ASSERT_TRUE(rahmen_lesen(v[2].d.data(), v[2].d.size(), rr));
+  TEST_ASSERT_EQUAL(3, rr.ttl);
+  TEST_ASSERT_EQUAL(0, rr.hops);
+  uint8_t w[kMaxRahmen], w2[kMaxRahmen];
+  size_t wn = weiterleitung(v[2].d.data(), v[2].d.size(), w, sizeof w);
+  TEST_ASSERT_TRUE(rahmen_lesen(w, wn, rr));
+  TEST_ASSERT_EQUAL(2, rr.ttl);
+  TEST_ASSERT_EQUAL(1, rr.hops);
+  wn = weiterleitung(w, wn, w2, sizeof w2, 1);  // eigene Grenze 1
+  TEST_ASSERT_TRUE(rahmen_lesen(w2, wn, rr));
+  TEST_ASSERT_EQUAL(1, rr.ttl);
+  wn = weiterleitung(w2, wn, w, sizeof w);
+  TEST_ASSERT_TRUE(rahmen_lesen(w, wn, rr));
+  TEST_ASSERT_EQUAL(0, rr.ttl);
+  TEST_ASSERT_EQUAL(0, weiterleitung(w, wn, w2, sizeof w2));        // verbraucht
+  TEST_ASSERT_TRUE(weiterleitung(w, wn, w2, sizeof w2, 7, true) > 0);  // Notruf: trotzdem
+  TEST_ASSERT_TRUE(rahmen_lesen(w2, wn, rr));
+  TEST_ASSERT_EQUAL(1, rr.ttl);
+
+  // Text mit Gruppe
+  Text t;
+  strcpy(t.name, "LISA");
+  t.gruppe = 99;
+  t.flags = mit_prio(0, 1);
+  const char* msg = "Gruppe 99";
+  t.text = reinterpret_cast<const uint8_t*>(msg), t.text_n = strlen(msg);
+  uint8_t f[kMaxRahmen];
+  n = text_bauen(kSk, t, 5, f, sizeof f);
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, rr));
+  Text e;
+  TEST_ASSERT_TRUE(text_lesen(rr, e));
+  TEST_ASSERT_EQUAL_UINT16(99, e.gruppe);
+  TEST_ASSERT_EQUAL(1, prio_von(e.flags));
+  TEST_ASSERT_FALSE(e.flags & kMitGruppe);
+
+  // Steuerrahmen
+  uint8_t daten[5] = {1, 2, 3, 4, 5};
+  n = steuer_bauen(0x11223344, 7, 0xBEEF, daten, sizeof daten, f, sizeof f);
+  TEST_ASSERT_EQUAL(kKopfLen + 6, n);
+  TEST_ASSERT_TRUE(rahmen_lesen(f, n, rr));
+  TEST_ASSERT_EQUAL(kSteuer, rr.typ);
+  TEST_ASSERT_EQUAL_UINT32(0x11223344, rr.ursprung);
+  TEST_ASSERT_EQUAL_UINT16(0xBEEF, rr.strom);
+  TEST_ASSERT_EQUAL(7, rr.nutz[0]);
+  TEST_ASSERT_EQUAL_MEMORY(daten, rr.nutz + 1, 5);
+  static uint8_t speicher[Empfang::kSlots * 1024];
+  Empfang em;
+  em.begin(speicher, 1024);
+  TEST_ASSERT_EQUAL(-1, em.rahmen(rr, 1));  // Steuerrahmen gehoeren nicht in die Sprach-Slots
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_base40);
@@ -501,5 +577,6 @@ int main(int, char**) {
   RUN_TEST(test_text);
   RUN_TEST(test_bake);
   RUN_TEST(test_rufname);
+  RUN_TEST(test_ausbau);
   return UNITY_END();
 }

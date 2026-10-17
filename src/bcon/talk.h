@@ -7,15 +7,23 @@
 // der Absender ist pruefbar. Keine Heap-Anforderung, kein Arduino: nativ getestet.
 //
 // ESP-NOW-Rahmen (hoechstens 250 B, little endian):
-//   'b' 'T' | Version<<4 | Typ | Hops | Ursprung u32 | Strom u16 | Nr u8 | Nutzlast
+//   'b' 'T' | Version<<4 | Typ | TTL<<4 | Hops | Ursprung u32 | Strom u16 | Nr u8 | Nutzlast
+//   TTL (17.10.2026): so oft darf der Rahmen noch weitergeleitet werden (0..15, 0 = nicht mehr); Hops = bisherige
+//   Weiterleitungen (0 = direkt vom Sprecher). Beim Weiterleiten: Hops + 1, TTL = min(TTL - 1, eigene Grenze).
 //   Typ 1 Kopf  (Nr 0, zweimal senden): Codec u8 | Flags u8 | Ziel u32 | Zeit u32 | Name 6 B (Base40) |
-//                                       Schluessel 32 B (x-only) | Regionlaenge u8 | Region
+//                                       Schluessel 32 B (x-only) | Regionlaenge u8 | Region | Gruppe u16
+//                                       (Gruppe seit 17.10.2026; aeltere Koepfe ohne Gruppe = 0 bleiben lesbar)
 //   Typ 2 Sprache (Nr 1..250): Codec-Rahmen (feste Groesse hintereinander; Opus: je Rahmen Laenge u8 + Bytes)
 //   Typ 3 Ende  (Nr 255): Anzahl Sprachpakete u8 | Signatur 64 B
-//   Typ 4 Text  (Nr 254, Strom = Nachrichtennummer): Ziel u32 | Flags u8 | Zeit u32 | Name 6 B | Schluessel 32 B |
-//                Textlaenge u16 | Text (UTF-8) | Signatur 64 B ueber SHA-256("bcon-chat1" | Nutzlast ohne Signatur)
-//   Typ 5 Bake  (Nr 253, Strom = Zaehler): Name 6 B | Funkmodus u8 | Kanal u8 | Art u8 (0 Bake, 1 Ankuendigung) |
+//   Typ 4 Text  (Nr 254, Strom = Nachrichtennummer): Ziel u32 | Flags u8 | Zeit u32 | [Gruppe u16, wenn Flag 0x80] |
+//                Name 6 B | Schluessel 32 B | Textlaenge u16 | Text (UTF-8) |
+//                Signatur 64 B ueber SHA-256("bcon-chat1" | Nutzlast ohne Signatur)
+//   Typ 5 Bake  (Nr 253, Strom = Zaehler): Name 6 B | Funkmodus u8 | Kanal u8 | Art u8 |
 //                Schluessel 32 B | Signatur 64 B ueber SHA-256("bcon-bake1" | Nutzlast ohne Signatur)   (116 B)
+//                Art: Bits 0-2 = 0 Bake, 1 Modus-Ansage, 2 Ruf "wer da", 3 Notruf, 4 Kanal-Ansage;
+//                Bit 7 = "Papagei, ignorier mich" (signiert, damit kein anderer es fuer einen setzen kann)
+//   Typ 6 Steuer (Nr 252, Strom = Kennung): Unterart u8 | Daten (unsigniert; Bedeutung legt das Projekt fest,
+//                bcon-talk: Traceroute, Ping, Nachbarliste, Notruf-Ende, Datei-Steuerung)
 //   Text-Rahmen duerfen mit ESP-NOW v2 bis 1470 B lang sein; Sprachrahmen bleiben <= 250 B (v1-Geraete hoeren mit).
 // Ursprung = erste 4 Byte des Schluessels. Weiterleiten: bcon::Flood mit origin = Ursprung, seq = seq_von().
 //
@@ -42,19 +50,20 @@ constexpr uint8_t kVersion = 1;
 constexpr size_t kKopfLen = 11;            // Rahmenkopf bis einschliesslich Nr
 constexpr size_t kMaxRahmen = 250;         // ESP-NOW v1
 constexpr size_t kMaxRahmenV2 = 1470;      // ESP-NOW v2 (nur Text-Rahmen)
-constexpr uint8_t kNrText = 254, kNrBake = 253;
+constexpr uint8_t kNrText = 254, kNrBake = 253, kNrSteuer = 252;
+constexpr uint8_t kTtlStandard = 7, kTtlMax = 15;
 constexpr size_t kBakeNutz = 6 + 3 + 32 + 64;
-constexpr size_t kTextFest = 4 + 1 + 4 + 6 + 32 + 2 + 64;  // Nutzlast ohne Text
-constexpr size_t kMaxTextV1 = kMaxRahmen - kKopfLen - kTextFest;  // 126
+constexpr size_t kTextFest = 4 + 1 + 4 + 2 + 6 + 32 + 2 + 64;  // Nutzlast ohne Text (mit Gruppe)
+constexpr size_t kMaxTextV1 = kMaxRahmen - kKopfLen - kTextFest;  // 124
 constexpr size_t kMaxSprache = kMaxRahmen - kKopfLen;
 constexpr uint8_t kNrKopf = 0, kNrEnde = 255, kMaxPakete = 250;
 constexpr size_t kMaxRegion = 12;
-constexpr size_t kMaxKopfNutz = 1 + 1 + 4 + 4 + 6 + 32 + 1 + kMaxRegion;  // 61
+constexpr size_t kMaxKopfNutz = 1 + 1 + 4 + 4 + 6 + 32 + 1 + kMaxRegion + 2;  // 63
 constexpr uint32_t kNostrArt = 4420;
 constexpr size_t kNostrTeil = 1600;
 constexpr uint32_t kHoechstdauerMs = 30000;  // §7
 
-enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4, kBake = 5 };
+enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4, kBake = 5, kSteuer = 6 };
 
 enum Flag : uint8_t {
   kNotfall = 0x01,     // Vorrang, darf eine belegte Gruppe unterbrechen
@@ -62,7 +71,21 @@ enum Flag : uint8_t {
   kZielGeraet = 0x04,  // Ziel ist ein Geraet (4-Byte-Praefix), sonst eine Sprechgruppe (Base40)
   kZielName = 0x08,    // Ziel ist ein Rufname (ziel = rufname_ziel(name)), privat wie kZielGeraet
   kEcho = 0x10,        // Rueckspielung eines Papageis (Testmodus); wird nie erneut gespiegelt
+  kPrioMaske = 0x60,   // Prioritaet 0..2 in Bit 5-6 (2 = Notruf; setzt zusaetzlich kNotfall)
+  kMitGruppe = 0x80,   // nur Text: Gruppe u16 folgt auf die Zeit
 };
+inline uint8_t prio_von(uint8_t flags) { return (flags & kPrioMaske) >> 5; }
+inline uint8_t mit_prio(uint8_t flags, uint8_t prio) {
+  prio = prio > 2 ? 2 : prio;
+  flags = (uint8_t)((flags & ~kPrioMaske) | (prio << 5));
+  return prio == 2 ? (uint8_t)(flags | kNotfall) : (uint8_t)(flags & ~kNotfall);
+}
+// Bake-Arten (Bits 0-2 von Bake::art) und Merker (Bit 7)
+enum BakeArt : uint8_t { kBakeNormal = 0, kBakeModus = 1, kBakeRuf = 2, kBakeNotruf = 3, kBakeKanal = 4 };
+constexpr uint8_t kBakeIgnorieren = 0x80;
+// Senden: TTL fuer alle selbst gebauten Rahmen (Vorgabe 7; das Projekt stellt es aus der Einstellung ein)
+void ttl_setzen(uint8_t ttl);
+uint8_t ttl_eigen();
 
 // Codec-Kennungen. Codec2-Modi nach codec2.h; Rahmenbytes = (Bits + 7) / 8.
 enum Codec : uint8_t {
@@ -110,6 +133,7 @@ struct Kopf {
   char name[10] = "";           // Anzeigename, Base40-Zeichen
   uint8_t schluessel[32] = {};  // x-only
   char region[kMaxRegion + 1] = "";
+  uint16_t gruppe = 0;          // wie CTCSS: 0 = offen (hoert alles); Weiterleiten ist davon unabhaengig
 };
 uint32_t ursprung_von(const uint8_t schluessel[32]);
 size_t kopf_schreiben(const Kopf& k, uint8_t* out, size_t cap);  // Nutzlast; 0 = ungueltig
@@ -119,6 +143,7 @@ bool kopf_lesen(const uint8_t* p, size_t n, Kopf& k);
 struct Rahmen {
   Typ typ;
   uint8_t hops;
+  uint8_t ttl;
   uint32_t ursprung;
   uint16_t strom;
   uint8_t nr;
@@ -128,14 +153,17 @@ struct Rahmen {
 bool ist_talk(const uint8_t* p, size_t n);  // 'b' 'T' und Version passen
 bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r);
 inline uint32_t seq_von(const Rahmen& r) { return (uint32_t)r.strom << 8 | r.nr; }
-// Kopie fuer die Weiterleitung mit Hops + 1 (fuer Flood::on_receive). Liefert die Laenge.
-size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap);
+// Kopie fuer die Weiterleitung mit Hops + 1 und TTL = min(TTL - 1, ttl_max). Liefert die Laenge oder 0, wenn
+// der Rahmen nicht mehr weitergeleitet werden darf (TTL verbraucht). immer = trotzdem (Notruf), TTL bleibt >= 1.
+size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap, uint8_t ttl_max = kTtlMax,
+                     bool immer = false);
 
 // ---- Text (Chat) --------------------------------------------------------------------------------------------
 struct Text {
   uint32_t ziel = kGruppeAlle;
-  uint8_t flags = 0;            // kNotfall, kZielGeraet
+  uint8_t flags = 0;            // kNotfall, kZielGeraet, Prioritaet
   uint32_t zeit = 0;
+  uint16_t gruppe = 0;
   char name[10] = "";
   uint8_t schluessel[32] = {};  // beim Lesen gesetzt (beim Bauen aus sk)
   const uint8_t* text = nullptr;
@@ -159,6 +187,11 @@ struct Bake {
 size_t bake_bauen(const uint8_t sk[32], const Bake& b, uint16_t zaehler, uint8_t* out, size_t cap,
                   const uint8_t* aux32 = nullptr);
 bool bake_lesen(const Rahmen& r, Bake& b);  // prueft Signatur und Ursprung
+
+// ---- Steuerrahmen (unsigniert) --------------------------------------------------------------------------------
+// ursprung = eigener Ursprung (Schluesselpraefix), kennung = Strom (z. B. Anfrage-Nummer). Liefert die Laenge.
+size_t steuer_bauen(uint32_t ursprung, uint8_t unterart, uint16_t kennung, const uint8_t* daten, size_t n,
+                    uint8_t* out, size_t cap);
 
 // Laufender Hash fuer die Strom-Signatur
 class StromHash {

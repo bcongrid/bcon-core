@@ -38,8 +38,10 @@ int b40_wert(char c) {
   return -1;
 }
 
+uint8_t g_ttl = kTtlStandard;
+
 size_t rahmen_kopf(uint8_t* out, Typ t, uint8_t hops, uint32_t u, uint16_t s, uint8_t nr) {
-  out[0] = 'b', out[1] = 'T', out[2] = kVersion << 4 | t, out[3] = hops;
+  out[0] = 'b', out[1] = 'T', out[2] = kVersion << 4 | t, out[3] = (uint8_t)(g_ttl << 4 | (hops & 15));
   put32(out + 4, u);
   put16(out + 8, s);
   out[10] = nr;
@@ -77,6 +79,9 @@ uint16_t paket_dauer(const CodecInfo* ci, const uint8_t* d, size_t n, uint16_t v
 }
 
 }  // namespace
+
+void ttl_setzen(uint8_t ttl) { g_ttl = ttl > kTtlMax ? kTtlMax : ttl; }
+uint8_t ttl_eigen() { return g_ttl; }
 
 const CodecInfo* codec_info(uint8_t id) {
   for (const CodecInfo& c : kCodecs)
@@ -160,7 +165,7 @@ size_t kopf_schreiben(const Kopf& k, uint8_t* out, size_t cap) {
   size_t rl = strlen(k.region);
   if (!base40_packen(k.name, name, 9)) return 0;
   if (rl && !region::gueltig(k.region, rl)) return 0;
-  size_t n = 1 + 1 + 4 + 4 + 6 + 32 + 1 + rl;
+  size_t n = 1 + 1 + 4 + 4 + 6 + 32 + 1 + rl + 2;
   if (n > cap) return 0;
   out[0] = k.codec, out[1] = k.flags;
   put32(out + 2, k.ziel);
@@ -169,11 +174,14 @@ size_t kopf_schreiben(const Kopf& k, uint8_t* out, size_t cap) {
   memcpy(out + 16, k.schluessel, 32);
   out[48] = (uint8_t)rl;
   memcpy(out + 49, k.region, rl);
+  put16(out + 49 + rl, k.gruppe);
   return n;
 }
 
 bool kopf_lesen(const uint8_t* p, size_t n, Kopf& k) {
-  if (n < 49 || n != 49u + p[48] || p[48] > kMaxRegion) return false;
+  // mit Gruppe (seit 17.10.2026): 51 + Region; ohne (aeltere Postfach-Eintraege): 49 + Region, Gruppe 0
+  if (n < 49 || p[48] > kMaxRegion || (n != 49u + p[48] && n != 51u + p[48])) return false;
+  k.gruppe = n == 51u + p[48] ? get16(p + 49 + p[48]) : 0;
   k.codec = p[0], k.flags = p[1];
   k.ziel = get32(p + 2);
   k.zeit = get32(p + 6);
@@ -192,7 +200,8 @@ bool ist_talk(const uint8_t* p, size_t n) { return n >= kKopfLen && p[0] == 'b' 
 bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r) {
   if (!ist_talk(p, n) || n > kMaxRahmenV2) return false;
   r.typ = (Typ)(p[2] & 15);
-  r.hops = p[3];
+  r.hops = p[3] & 15;
+  r.ttl = p[3] >> 4;
   r.ursprung = get32(p + 4);
   r.strom = get16(p + 8);
   r.nr = p[10];
@@ -202,17 +211,32 @@ bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r) {
     case kKopf: return r.nr == kNrKopf && r.n >= 49 && n <= kMaxRahmen;
     case kSprache: return r.nr >= 1 && r.nr <= kMaxPakete && r.n >= 1 && n <= kMaxRahmen;
     case kEnde: return r.nr == kNrEnde && r.n == 65;
-    case kText: return r.nr == kNrText && r.n > kTextFest;
+    case kText: return r.nr == kNrText && r.n > 49 + 64;  // mit oder ohne Gruppe
     case kBake: return r.nr == kNrBake && r.n == kBakeNutz;
+    case kSteuer: return r.nr == kNrSteuer && r.n >= 1;
     default: return false;
   }
 }
 
-size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap) {
+size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap, uint8_t ttl_max, bool immer) {
   if (n > cap || n < kKopfLen) return 0;
+  uint8_t ttl = p[3] >> 4, hops = p[3] & 15;
+  if (!ttl && !immer) return 0;
+  uint8_t neu = ttl ? (uint8_t)(ttl - 1) : 0;
+  if (neu > ttl_max) neu = ttl_max;
+  if (immer && !neu) neu = 1;  // Notruf: immer weiterleiten
   memcpy(out, p, n);
-  if (out[3] < 255) ++out[3];
+  out[3] = (uint8_t)(neu << 4 | (hops < 15 ? hops + 1 : 15));
   return n;
+}
+
+size_t steuer_bauen(uint32_t ursprung, uint8_t unterart, uint16_t kennung, const uint8_t* daten, size_t n,
+                    uint8_t* out, size_t cap) {
+  if (cap < kKopfLen + 1 + n || kKopfLen + 1 + n > kMaxRahmenV2) return 0;
+  size_t o = rahmen_kopf(out, kSteuer, 0, ursprung, kennung, kNrSteuer);
+  out[o] = unterart;
+  if (n) memcpy(out + o + 1, daten, n);
+  return o + 1 + n;
 }
 
 // ---- Text ---------------------------------------------------------------------------------------------------
@@ -237,13 +261,14 @@ size_t text_bauen(const uint8_t sk[32], const Text& t, uint16_t nummer, uint8_t*
   size_t o = rahmen_kopf(out, kText, 0, u, nummer, kNrText);
   uint8_t* nutz = out + o;
   put32(out + o, t.ziel);
-  out[o + 4] = t.flags;
+  out[o + 4] = t.flags | kMitGruppe;
   put32(out + o + 5, t.zeit);
-  for (int i = 0; i < 6; ++i) out[o + 9 + i] = (uint8_t)(name >> (8 * i));
-  memcpy(out + o + 15, pk33 + 1, 32);
-  put16(out + o + 47, (uint16_t)t.text_n);
-  memcpy(out + o + 49, t.text, t.text_n);
-  size_t ohne_sig = 49 + t.text_n;
+  put16(out + o + 9, t.gruppe);
+  for (int i = 0; i < 6; ++i) out[o + 11 + i] = (uint8_t)(name >> (8 * i));
+  memcpy(out + o + 17, pk33 + 1, 32);
+  put16(out + o + 49, (uint16_t)t.text_n);
+  memcpy(out + o + 51, t.text, t.text_n);
+  size_t ohne_sig = 51 + t.text_n;
   uint8_t h[32];
   text_hash(nutz, ohne_sig, h);
   if (!schnorr_signieren(sk, h, aux32, out + o + ohne_sig)) return 0;
@@ -251,21 +276,24 @@ size_t text_bauen(const uint8_t sk[32], const Text& t, uint16_t nummer, uint8_t*
 }
 
 bool text_lesen(const Rahmen& r, Text& t) {
-  if (r.typ != kText || r.n <= kTextFest) return false;
+  if (r.typ != kText || r.n < 49 + 64 + 1) return false;
   const uint8_t* p = r.nutz;
-  size_t tn = get16(p + 47);
-  if (49 + tn + 64 != r.n || !tn) return false;
+  size_t g = (p[4] & kMitGruppe) ? 2 : 0;  // aeltere Rahmen ohne Gruppe bleiben lesbar
+  if (r.n < 49 + g + 64 + 1) return false;
+  size_t tn = get16(p + 47 + g);
+  if (49 + g + tn + 64 != r.n || !tn) return false;
   uint64_t name = 0;
-  for (int i = 0; i < 6; ++i) name |= (uint64_t)p[9 + i] << (8 * i);
+  for (int i = 0; i < 6; ++i) name |= (uint64_t)p[9 + g + i] << (8 * i);
   if (name >= 262144000000000ull) return false;
-  memcpy(t.schluessel, p + 15, 32);
+  memcpy(t.schluessel, p + 15 + g, 32);
   if (ursprung_von(t.schluessel) != r.ursprung) return false;
   uint8_t h[32];
-  text_hash(p, 49 + tn, h);
-  if (!schnorr_pruefen(t.schluessel, h, p + 49 + tn)) return false;
-  t.ziel = get32(p), t.flags = p[4], t.zeit = get32(p + 5);
+  text_hash(p, 49 + g + tn, h);
+  if (!schnorr_pruefen(t.schluessel, h, p + 49 + g + tn)) return false;
+  t.ziel = get32(p), t.flags = p[4] & ~kMitGruppe, t.zeit = get32(p + 5);
+  t.gruppe = g ? get16(p + 9) : 0;
   base40_entpacken(name, t.name, sizeof t.name);
-  t.text = p + 49, t.text_n = tn;
+  t.text = p + 49 + g, t.text_n = tn;
   return true;
 }
 
@@ -457,7 +485,7 @@ int Empfang::anlegen(uint32_t u, uint16_t s, uint32_t now) {
 
 int Empfang::rahmen(const Rahmen& r, uint32_t now) {
   ++st_.rahmen;
-  if (r.typ == kText || r.typ == kBake) return -1;  // Text/Bake gehoeren nicht in die Sprach-Slots
+  if (r.typ == kText || r.typ == kBake || r.typ == kSteuer) return -1;  // gehoeren nicht in die Sprach-Slots
   int i = finden(r.ursprung, r.strom);
   if (i >= 0 && sl_[i].gemeldet) return -1;  // schon abgeschlossen (spaete Duplikate)
   if (r.typ == kKopf) {
