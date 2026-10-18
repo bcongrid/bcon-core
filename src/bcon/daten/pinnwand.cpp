@@ -11,12 +11,13 @@ namespace {
 
 // Symbole wie in der b:con-box (UTF-8)
 const Art kAbsichten[] = {
-    {kSuche, "suche", "\xF0\x9F\x99\x8B", 336},      // 🙋 14 Tage
-    {kBiete, "biete", "\xF0\x9F\xA4\x9D", 336},      // 🤝 14 Tage
+    // Laufzeit hoechstens 7 Tage (Relay-Grenze fuer expiration, Nutzerin 18.10.2026: "7 Tage passt vorerst")
+    {kSuche, "suche", "\xF0\x9F\x99\x8B", 168},      // 🙋 7 Tage
+    {kBiete, "biete", "\xF0\x9F\xA4\x9D", 168},      // 🤝 7 Tage
     {kInfo, "info", "\xE2\x84\xB9\xEF\xB8\x8F", 168},  // ℹ️ 7 Tage
     {kTreff, "treff", "\xF0\x9F\x93\x8D", 72},       // 📍 3 Tage (bis Datum: spaeter)
     {kChat, "chat", "\xF0\x9F\x92\xAC", 72},         // 💬 3 Tage
-    {kVermisst, "vermisst", "\xF0\x9F\x94\x8E", 720},  // 🔎 30 Tage
+    {kVermisst, "vermisst", "\xF0\x9F\x94\x8E", 168},  // 🔎 7 Tage
 };
 const Art kSachgebiete[] = {
     {kKeins, "", "", 0},

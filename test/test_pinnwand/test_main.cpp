@@ -50,7 +50,8 @@ static void test_listen() {
   }
   TEST_ASSERT_FALSE(aus_typ("quatsch", &a, &s));
   TEST_ASSERT_EQUAL(kChat, a);
-  TEST_ASSERT_EQUAL(336, absicht(kSuche)->ablauf_h);
+  TEST_ASSERT_EQUAL(168, absicht(kSuche)->ablauf_h);   // hoechstens 7 Tage (Relay-Grenze, Nutzerin 18.10.)
+  for (uint8_t c = kSuche; c < kAbsichtEnde; c++) TEST_ASSERT_TRUE(absicht(c)->ablauf_h <= 168);
 }
 
 static Eintrag beispiel() {
