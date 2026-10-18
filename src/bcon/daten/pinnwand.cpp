@@ -274,7 +274,7 @@ uint32_t Uhr::wert(const uint8_t u[6]) const {
 size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap) {
   if (art != kHalloR && art != kAnfrageR) return 0;
   size_t len = 10 + (size_t)uhr.n * 10;
-  if (uhr.n > Uhr::kMax || cap < len) return 0;
+  if (uhr.n > 20 || cap < len) return 0;
   out[0] = 'b';
   out[1] = (uint8_t)art;
   out[2] = kVersion;
@@ -291,7 +291,7 @@ bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6]
   RahmenTyp t = rahmen_typ(p, n);
   if ((t != kHalloR && t != kAnfrageR) || n < 10) return false;
   uint8_t k = p[9];
-  if (k > Uhr::kMax || n != 10 + (size_t)k * 10) return false;
+  if (k > 20 || n != 10 + (size_t)k * 10) return false;
   *art = t;
   memcpy(absender, p + 3, 6);
   uhr.n = 0;
@@ -323,9 +323,20 @@ bool Nachliefern::auftrag(const uint8_t ziel[6], const Uhr& uhr, int max_rahmen,
   a.sent = 0;
   a.max = max_rahmen;
   a.naechst = jetzt + start_in_ms;
+  a.start = jetzt;
   a.abstand = abstand_ms;
   a.art = art;
   return true;
+}
+
+void Nachliefern::gehoert(const uint8_t ursprung[6], uint32_t nr, uint32_t jetzt) {
+  gehoert_[gehoert_n_++ % 32] = {kennung_key(ursprung, nr), jetzt};
+}
+
+bool Nachliefern::schon_gehoert(uint32_t key, uint32_t seit) const {
+  for (const Gehoert& g : gehoert_)
+    if (g.key == key && (int32_t)(g.t - seit) >= 0) return true;
+  return false;
 }
 
 bool Nachliefern::aktiv() const {
@@ -346,6 +357,10 @@ void Nachliefern::loop(uint32_t jetzt) {
       if (!q_.lesen(num, e, text, sizeof text, q_.ctx)) continue;
       if (!memcmp(e.ursprung, a.ziel, 6)) continue;      // eigene kennt die Gegenstelle
       if (e.nr <= a.uhr.wert(e.ursprung)) continue;      // hat sie schon
+      if (schon_gehoert(kennung_key(e.ursprung, e.nr), a.start)) {   // ein anderer war schneller
+        ausgelassen_++;
+        continue;
+      }
       e.hops = q_.hops_sync;
       size_t n = eintrag_kodieren(e, rahmen, sizeof rahmen);
       if (!n) continue;

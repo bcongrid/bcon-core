@@ -138,7 +138,7 @@ bool siegel_lesen(const uint8_t* p, size_t n, Siegel& s);
 
 // ── Vektoruhr, Hallo und Nachliefern-Anfrage ────────────────
 struct Uhr {
-  static constexpr int kMax = 20;
+  static constexpr int kMax = 64;   // im Speicher; je Rahmen hoechstens 20 (bS Version 2 in Teilen, abgleich.h)
   struct E {
     uint8_t u[6];
     uint32_t nr;
@@ -149,6 +149,7 @@ struct Uhr {
   bool setzen(const uint8_t u[6], uint32_t nr);
   uint32_t wert(const uint8_t u[6]) const;  // 0 = unbekannt
 };
+// Version 1 (bis zur Umstellung auf abgleich.h): ganze Uhr in einem Rahmen, hoechstens 20 Eintraege.
 // art: kHalloR oder kAnfrageR
 size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap);
 bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6], Uhr& uhr);
@@ -178,7 +179,11 @@ class Nachliefern {
   void loop(uint32_t jetzt);
   uint32_t verworfen() const { return verworfen_; }
   uint32_t gesendet() const { return gesendet_; }
+  uint32_t ausgelassen() const { return ausgelassen_; }
   bool aktiv() const;
+  // Unterdrueckung: jeden empfangenen Eintrag melden. Was nach dem Start eines Auftrags schon ein anderer
+  // gesendet hat, liefert dieser Auftrag nicht noch einmal (Ring der letzten 32 gehoerten Kennungen).
+  void gehoert(const uint8_t ursprung[6], uint32_t nr, uint32_t jetzt);
 
  private:
   struct Auftrag {
@@ -187,13 +192,18 @@ class Nachliefern {
     Uhr uhr;
     uint32_t cur = 0, low = 0;
     int sent = 0, max = 0;
-    uint32_t naechst = 0;
+    uint32_t naechst = 0, start = 0;
     uint16_t abstand = 0;
     RahmenTyp art = kHalloR;
   };
+  bool schon_gehoert(uint32_t key, uint32_t seit) const;
   Lieferquelle q_;
   Auftrag a_[kAuftraege];
-  uint32_t verworfen_ = 0, gesendet_ = 0;
+  struct Gehoert {
+    uint32_t key, t;
+  } gehoert_[32] = {};
+  uint8_t gehoert_n_ = 0;
+  uint32_t verworfen_ = 0, gesendet_ = 0, ausgelassen_ = 0;
 };
 
 // ── Kennung ─────────────────────────────────────────────────

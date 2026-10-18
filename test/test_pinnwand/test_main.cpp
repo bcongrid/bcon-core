@@ -228,13 +228,15 @@ static void test_uhr_hallo() {
   TEST_ASSERT_EQUAL(12, d.wert(kB));
   TEST_ASSERT_FALSE(hallo_lesen(r, n - 1, &art, abs, d));
   TEST_ASSERT_EQUAL(0, hallo_kodieren(kEintragR, kC, u, r, sizeof r));
-  // volle Uhr: 20 Eintraege passen in 210 B
+  // Version 1: hoechstens 20 Eintraege je Rahmen (210 B); die Uhr selbst fasst 64 (Teile: abgleich.h)
   Uhr voll;
   for (int i = 0; i < Uhr::kMax; i++) {
     uint8_t m[6] = {1, 2, 3, 4, 5, (uint8_t)i};
     TEST_ASSERT_TRUE(voll.setzen(m, (uint32_t)i + 1));
   }
   TEST_ASSERT_FALSE(voll.setzen(kA, 1));
+  TEST_ASSERT_EQUAL(0, hallo_kodieren(kHalloR, kC, voll, r, sizeof r));   // 64 > 20: nicht in Version 1
+  voll.n = 20;
   n = hallo_kodieren(kHalloR, kC, voll, r, sizeof r);
   TEST_ASSERT_EQUAL(210, n);
   TEST_ASSERT_TRUE(hallo_lesen(r, n, &art, abs, d));
