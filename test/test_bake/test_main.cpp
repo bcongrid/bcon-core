@@ -11,7 +11,7 @@ void tearDown() {}
 
 static Paket beispiel() {
   Paket p;
-  p.status = kAkut;
+  p.status = kWarnung;
   strcpy(p.region, "DE10115");  // wird auf DE101 gekuerzt
   p.zaehler = 0xBEEF;
   p.peers = 7;
@@ -35,7 +35,7 @@ void test_rundreise() {
   TEST_ASSERT_EQUAL_HEX8(0xBE, ie[6 + 8]);
   Paket q;
   TEST_ASSERT_TRUE(lesen(ie, n, q));
-  TEST_ASSERT_EQUAL(kAkut, q.status);
+  TEST_ASSERT_EQUAL(kWarnung, q.status);
   TEST_ASSERT_EQUAL_STRING("DE101", q.region);
   TEST_ASSERT_EQUAL_HEX16(0xBEEF, q.zaehler);
   TEST_ASSERT_EQUAL(7, q.peers);

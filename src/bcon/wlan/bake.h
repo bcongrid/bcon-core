@@ -7,7 +7,7 @@
 // IE = DD | Laenge | OUI(3) | vendor_type(1) | Nutzlast
 // Nutzlast Version 1 (11 Byte fest + hoechstens 20 Byte Text = hoechstens 31 Byte, Ziel der Spec < 32):
 //   0      ver      Protokoll-Version (1); vendor_type traegt dieselbe Zahl (Spec: vendor_type = Version)
-//   1      status   0 normal, 1 info, 2 AKUT/Notlage
+//   1      status   0 normal, 1 info, 2 Warnung aktiv (kein Notrufsystem; Festlegung 18.10.2026)
 //   2..6   region   Leitregion aus bcon/region, Land + hoechstens 3 PLZ-Stellen ("DE101"), mit 0 aufgefuellt;
 //                   leer = alles 0. (Die Spec schlug 2 Ziffern vor; Land + 3 Stellen passt zu den Nostr-Labels.)
 //   7..8   zaehler  z. B. Anzahl Beitraege (uint16, little-endian)
@@ -40,7 +40,7 @@ constexpr size_t kFest = 11;           // feste Nutzlast
 constexpr size_t kNutzMax = kFest + kTextMax;   // 31
 constexpr size_t kIeMax = 2 + 4 + kNutzMax;     // 37 Byte mit Kopf
 
-enum Status : uint8_t { kNormal = 0, kInfo = 1, kAkut = 2 };
+enum Status : uint8_t { kNormal = 0, kInfo = 1, kWarnung = 2 };
 enum Flag : uint8_t { kGateway = 0x01, kKurier = 0x02, kLongRange = 0x04 };
 
 struct Paket {

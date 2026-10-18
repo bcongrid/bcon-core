@@ -19,7 +19,7 @@ bool ist_unsere(const uint8_t* ie, size_t n) {
 }
 
 size_t kodieren(const Paket& p, uint8_t* out, size_t cap) {
-  if (!out || p.status > kAkut) return 0;
+  if (!out || p.status > kWarnung) return 0;
   // Region: pruefen und auf Land + 3 Stellen kuerzen (Personen-Stufe, Ortung grob halten)
   char reg[region::kMax + 1] = "";
   char kurz[kRegionMax + 1] = "";
@@ -53,7 +53,7 @@ bool lesen(const uint8_t* ie, size_t n, Paket& p) {
   if (!ist_unsere(ie, n)) return false;
   size_t nutz = static_cast<size_t>(ie[1]) - 4;
   const uint8_t* d = ie + 6;
-  if (nutz < kFest || nutz > kNutzMax || d[0] != kVersion || d[1] > kAkut) return false;
+  if (nutz < kFest || nutz > kNutzMax || d[0] != kVersion || d[1] > kWarnung) return false;
   // Region: Zeichen bis zum ersten Nullbyte, danach nur noch Nullbytes; leer oder gueltige Region
   char reg[kRegionMax + 1];
   size_t rn = 0;
