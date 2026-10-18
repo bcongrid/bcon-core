@@ -1,0 +1,39 @@
+# Nostr-Arten im b:con-Verbund (zentrale Liste)
+
+**Regel:** Neue Nummern werden **nur hier** vergeben. Gepflegt von der Konzept-Sitzung (Koordination). Wer eine Nummer braucht, trägt sie als „reserviert“ ein bzw. fragt dort an.
+**Bereiche (NIP-01):** 1000–9999 normal (gespeichert), 10000–19999 ersetzbar (eine je Schlüssel), 20000–29999 flüchtig, 30000–39999 ersetzbar mit `d`-Tag.
+**Stand:** 18.10.2026
+
+## Standard-Arten, die wir nutzen
+| Art | Name | Nutzung bei b:con |
+|---|---|---|
+| 1 | Notiz | BBS-Themen (Station, läuft aus) |
+| 5 | Löschen (NIP-09) | Löschen nach Quittung, Themen |
+| 10050 | bevorzugte Postfach-Relays (NIP-17-Liste) | **Heimat-Eintrag** der bcon-Nutzer (nur die Liste, die Mail selbst ist kein NIP-17), SPEZ bcon-mail §3 |
+| 22242 | Anmeldung (NIP-42) | Anmeldung an b:con-Relays |
+| 1059 | Geschenkpapier (NIP-59) | **nicht verwendet** (Mail ist unser Blob, Festlegung 06.10./18.10.) |
+
+## Eigene Arten
+| Art | Name | Bereich | Wer | Grundlage |
+|---|---|---|---|---|
+| 4401 | **Mail-Blob** (ECDH + HKDF + AES-256-CCM, base64 im content, `["p", Empfänger]`, NIP-40 ≤ 30 Tage) | normal | bcon-mail, Relay, Funknoten | SPEZ bcon-mail §4, MBS_Mail-Blob_Pruefung_2026-10-06 |
+| 4420 | talk-Durchsage (offen mit PLZ-Labels oder NIP-44 an ein Gerät; Ablauf ≤ 7 Tage) | normal | talk, App | bcon-core talk, KONZEPT_talk |
+| 4421 | Schlüsselangebot (Kontakt/Einladung) | normal | App | bcon-app KONTAKT_EINLADUNG_QR |
+| 4422 | Freischaltung (Relay-Schreibrecht) | normal | Relay | Bauplan Relay-S3 |
+| 4423 | Chat übers Netz (**alt**, wird durch bcon-mail ersetzt) | normal | App, talk | – |
+| 4424 | Adressmeldung Gerät → Netzadresse (versiegelt, Wegwerf-Absender, privat) | normal | Funknoten, Relay | KONZEPT_Knotenzugang |
+| 4428 | LoRa-Hinweis „Post für …“ (offen, klein) | normal | Funknoten, Relay | SPEZ bcon-mail §8 |
+| 4429 | Abholbeleg (vom Empfänger signiert, Liste der abgeholten Mails) | normal | App, Relay | SPEZ bcon-mail §7 |
+| 4430 | Abrufauftrag an fremder Zelle (vom Nutzer signiert, Ablauf 10 min) | normal | App, Relay | SPEZ bcon-mail §6 |
+| 4432 | Vermisst | normal | Box, Relay | **reserviert 18.10.** (Vorschlag Relay-Sitzung, Box) |
+| 4433 | Warnung | normal | Box, Relay | **reserviert 18.10.** |
+| 14404 | BBS-Meldung (KEY-Advert) | ersetzbar | Station (läuft aus) | bcon-mbs |
+| 34420 | LoRa-Postfach-Eintrag (`d` = `mt:!…`/`mc:…`, vom Funknoten signiert) | ersetzbar mit d | Funknoten, Relay | SPEZ bcon-mail §3a (vorläufig) |
+| 34431 | Check-in (`d` = PLZ, ≤ 7 Tage) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
+| 34433 | Lage (`d` = PLZ) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
+
+## Keine Nostr-Arten (innere Typen im Mail-Blob)
+Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind keine Nostr-Arten: 14 Text, 4425 Sprachnachricht, 4426 Quittung „zugestellt“, 4427 Erreichbar-Anfrage/-Antwort. Die Nummern 4425–4427 werden deshalb **nicht** als Nostr-Arten vergeben, damit es keine Verwechslung gibt.
+
+## Frei / nicht vergeben
+4431 (frei, bewusst, wegen 34431), 4434–4499.
