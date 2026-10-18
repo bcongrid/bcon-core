@@ -21,6 +21,7 @@
 
 #include <new>
 
+#include "ausgang.h"
 #include "fremdbremse.h"
 #include "netz.h"
 
@@ -42,6 +43,11 @@ struct Verb {
   uint8_t* puf = nullptr;
   size_t n = 0;
   uint32_t t0 = 0, aktiv = 0;
+  // Ausgangsring (nur mit Konfig::ausgang > 0, ab dem WebSocket-Zustand)
+  uint8_t* aus_puf = nullptr;
+  Ausgang aus;
+  size_t tls_offen = 0;    // mbedTLS: nach WANT_WRITE mit genau diesen Bytes fortsetzen
+  uint32_t stau_seit = 0;  // seit wann der Ring nicht weiterkommt (0 = kein Stau)
 };
 
 Konfig g_k;
@@ -80,7 +86,9 @@ int slot_von(int id) {
 int bio_senden(void* c, const unsigned char* b, size_t n) {
   int r = lwip_send(static_cast<int>(reinterpret_cast<intptr_t>(c)), b, n, 0);
   if (r >= 0) return r;
-  return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+  // ENOMEM: lwIP hat gerade keine Puffer frei (kein Fehler der Verbindung) -> spaeter erneut wie bei EAGAIN
+  return (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOMEM) ? MBEDTLS_ERR_SSL_WANT_WRITE
+                                                                       : MBEDTLS_ERR_NET_SEND_FAILED;
 }
 int bio_lesen(void* c, unsigned char* b, size_t n) {
   int r = lwip_recv(static_cast<int>(reinterpret_cast<intptr_t>(c)), b, n, 0);
@@ -121,6 +129,11 @@ void zu(int i) {
   if (v.puf) heap_caps_free(v.puf);
   v.puf = nullptr;
   v.n = 0;
+  if (v.aus_puf) heap_caps_free(v.aus_puf);  // was noch im Ring liegt, geht verloren
+  v.aus_puf = nullptr;
+  v.aus.init(nullptr, 0);
+  v.tls_offen = 0;
+  v.stau_seit = 0;
   --g_st.offen;
   if (war_ws) {
     --g_st.websocket;
@@ -146,9 +159,46 @@ bool schreiben(Verb& v, const uint8_t* p, size_t n) {
   return true;
 }
 
+size_t kopf_laenge(size_t n) { return n < 126 ? 2 : n < 65536 ? 4 : 10; }
+
+// Hoechstens so viel je Schreibaufruf aus dem Ring (18.10.: mit Aufrufen bis ~60 KB brach die Verbindung nach dem
+// Ablegen grosser Antworten ab, Verdacht ENOMEM). 2 KB passen in den TCP-Sendepuffer (S3: 5 744 B) und in einen TLS-Datensatz.
+constexpr size_t kSchreibStueck = 2048;
+
+// Ausgangsring nicht blockierend weiterschreiben. false = Sendefehler (Verbindung beenden).
+bool ausgeben(Verb& v) {
+  while (!v.aus.leer()) {
+    size_t len;
+    const uint8_t* q = v.aus.lesbar(len);
+    if (len > kSchreibStueck) len = kSchreibStueck;  // kleine Stuecke: grosse Schreibaufrufe liefen in ENOMEM
+    if (v.tls_offen) len = v.tls_offen;  // angefangener TLS-Datensatz: dieselben Bytes noch einmal anbieten
+    int r = v.tls ? mbedtls_ssl_write(&v.ssl, q, len)
+                  : bio_senden(reinterpret_cast<void*>(static_cast<intptr_t>(v.fd)), q, len);
+    if (r > 0) {
+      v.aus.verbrauchen(static_cast<size_t>(r));
+      v.tls_offen = 0;
+      v.stau_seit = 0;
+      continue;
+    }
+    if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) {
+      if (v.tls) v.tls_offen = len;
+      if (!v.stau_seit) v.stau_seit = jetzt() | 1;
+      return true;  // spaeter weiter (Server-Task)
+    }
+    ++g_st.sendefehler;
+    g_st.letzter_sendefehler = v.tls ? r : -errno;
+    return false;
+  }
+  v.stau_seit = 0;
+  return true;
+}
+
+// Mit Ausgangsring geht ALLES ueber den Ring (auch Pong/Schliessen), sonst wuerde ein direkter mbedtls_ssl_write
+// einen angefangenen Datensatz stoeren. false: Ring voll oder Sendefehler.
 bool rahmen_senden(Verb& v, uint8_t op, const uint8_t* p, size_t n) {
   uint8_t k[10];
   size_t kn = ws::kopf_bauen(k, op, n);
+  if (v.aus_puf) return v.aus.ablegen(k, kn, p, n) && ausgeben(v);
   return schreiben(v, k, kn) && (!n || schreiben(v, p, n));
 }
 
@@ -222,6 +272,16 @@ void kopf_bearbeiten(int i) {
                    "Sec-WebSocket-Accept: %s\r\n\r\n",
                    acc);
   if (!schreiben(v, reinterpret_cast<const uint8_t*>(ant), static_cast<size_t>(n))) return zu(i);
+  if (g_k.ausgang) {  // Ausgangsring erst jetzt (nur WebSocket-Verbindungen brauchen ihn)
+    uint32_t caps = MALLOC_CAP_8BIT | (g_k.puffer_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL);
+    v.aus_puf = static_cast<uint8_t*>(heap_caps_malloc(g_k.ausgang, caps));
+    if (!v.aus_puf) v.aus_puf = static_cast<uint8_t*>(heap_caps_malloc(g_k.ausgang, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    if (!v.aus_puf) {
+      ++g_st.abgelehnt;
+      return zu(i);
+    }
+    v.aus.init(v.aus_puf, g_k.ausgang);
+  }
   // Rest hinter dem Kopf (schon ein erster Rahmen) behalten
   memmove(v.puf, v.puf + e, v.n - e);
   v.n -= e;
@@ -408,6 +468,15 @@ void schritt(int i) {
         ++g_st.zeitlimit;
         return zu(i);
       }
+      if (v.aus_puf) {
+        if (!ausgeben(v)) return zu(i);
+        // frische Zeit und vorzeichenbehaftet: t stammt von vor ausgeben(), stau_seit kann danach liegen (18.10.:
+        // t - stau_seit lief als uint32 ueber, Verbindungen wurden nach ~100 ms statt nach der Frist geschlossen)
+        if (v.stau_seit && static_cast<int32_t>(jetzt() - v.stau_seit) > static_cast<int32_t>(g_k.ausgang_frist_ms)) {
+          ++g_st.stau;
+          return zu(i);
+        }
+      }
       if (lesen(v) < 0) return zu(i);
       return rahmen_bearbeiten(i);
   }
@@ -532,10 +601,31 @@ bool senden(int id, const uint8_t* p, size_t n, bool text) {
   if (!g_mux) return false;
   xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
   int i = slot_von(id);
-  bool ok = i >= 0 && rahmen_senden(g_v[i], text ? ws::kText : ws::kBinaer, p, n);
-  if (i >= 0 && !ok) zu(i);
+  bool ok = false;
+  if (i >= 0) {
+    Verb& v = g_v[i];
+    if (v.aus_puf && v.aus.frei() < kopf_laenge(n) + n) {
+      ++g_st.ring_voll;  // Verbindung bleibt offen, der Aufrufer versucht es spaeter (frei())
+    } else {
+      ok = rahmen_senden(v, text ? ws::kText : ws::kBinaer, p, n);
+      if (!ok) zu(i);
+    }
+  }
   xSemaphoreGiveRecursive(g_mux);
   return ok;
+}
+
+size_t frei(int id) {
+  if (!g_mux) return 0;
+  xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+  int i = slot_von(id);
+  size_t f = 0;
+  if (i >= 0) {
+    if (!g_v[i].aus_puf) f = SIZE_MAX;
+    else f = g_v[i].aus.frei() > 10 ? g_v[i].aus.frei() - 10 : 0;  // Rahmenkopf abgezogen
+  }
+  xSemaphoreGiveRecursive(g_mux);
+  return f;
 }
 
 void schliessen(int id) {

@@ -50,6 +50,12 @@ struct Konfig {
   // true: zusaetzlich die eigene Seite (Origin == http(s)://Host) und Werkzeuge ohne Origin erlauben, alles andere
   // ablehnen - Pflicht, sobald ueber den WebSocket etwas Schuetzenswertes geht (Web-Oberflaeche).
   bool herkunft_eigen = false;
+  // Ausgangsring je WebSocket-Verbindung (bcon/netz/ausgang.h), 0 = aus (wie bisher: senden() schreibt blockierend,
+  // hoechstens 2 s Stillstand). > 0: senden() legt den ganzen Rahmen ab und kehrt sofort zurueck (false = Ring voll,
+  // die Verbindung bleibt offen); der Server-Task schreibt nicht blockierend weiter. Bleibt der Ring laenger als
+  // ausgang_frist_ms ohne Fortschritt, wird nur diese Verbindung geschlossen. Belegt im PSRAM, falls vorhanden.
+  size_t ausgang = 0;
+  uint32_t ausgang_frist_ms = 10000;
   uint32_t task_stapel = 10240;
   int task_kern = 0;
   void* ctx = nullptr;
@@ -68,12 +74,20 @@ struct Stand {
   uint32_t gesamt = 0, abgelehnt = 0, zeitlimit = 0, tls_fehler = 0, protokoll_fehler = 0, nachrichten = 0;
   uint32_t fremd = 0;     // angenommene Verbindungen von aussen
   uint32_t gebremst = 0;  // von aussen abgewiesen (Bremse je Netz oder keine freien Fremd-Plaetze)
+  uint32_t ring_voll = 0;  // senden() abgewiesen, weil der Ausgangsring voll war
+  uint32_t stau = 0;       // Verbindungen geschlossen, weil der Ring zu lange nicht weiterkam
+  uint32_t sendefehler = 0;  // Verbindungen geschlossen wegen Sendefehler (Ring)
+  int letzter_sendefehler = 0;  // Rueckgabe von lwip_send/mbedtls_ssl_write bzw. errno (Diagnose)
 };
 
 #ifdef ESP_PLATFORM
 bool start(const Konfig& k);
-// Nachricht an eine WebSocket-Verbindung (id aus offen()). false: keine solche Verbindung oder Sendefehler.
+// Nachricht an eine WebSocket-Verbindung (id aus offen()). false: keine solche Verbindung oder Sendefehler, mit
+// Ausgangsring auch: Ring voll (dann spaeter erneut versuchen, siehe frei()).
 bool senden(int id, const uint8_t* p, size_t n, bool text);
+// Freier Platz im Ausgangsring dieser Verbindung (Bytes fuer Rahmenkopf + Inhalt); ohne Ring SIZE_MAX, ohne
+// Verbindung 0.
+size_t frei(int id);
 void schliessen(int id);
 // Neues Zertifikat ohne Neustart (z. B. ACME-Erneuerung). PEM (mit 0, Laenge inkl. 0) oder DER; mbedTLS kopiert,
 // die Puffer duerfen danach frei werden. Laufende Verbindungen behalten das alte. Ohne bisheriges Zertifikat
