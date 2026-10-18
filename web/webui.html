@@ -74,7 +74,7 @@ if(s=="z")tx({t:"zustand"});if(s=="e"){if(info.an)tx({t:"einst"});else{$("einst"
 for(const b of document.querySelectorAll("nav button"))b.onclick=()=>zeige(b.dataset.s);
 function zugang(){const i=info;$("k-erst").hidden=!(!i.pw&&i.erst>0&&i.lokal);$("erst").textContent=i.erst;
 $("k-an").hidden=!(i.pw&&!i.an&&(i.lokal||i.sicher));$("k-drin").hidden=!i.an;
-let nein="";if(!i.pw&&!(i.erst>0&&i.lokal))nein=i.lokal?"Noch kein Passwort gesetzt und das Erstfenster ist abgelaufen. Gerät neu starten, dann in den ersten 10 Minuten setzen.":"Noch kein Passwort gesetzt. Das erste Passwort geht nur aus dem Heimnetz.";
+let nein="";if(!i.pw&&!i.op&&!(i.erst>0&&i.lokal))nein=i.lokal?"Noch kein Passwort gesetzt und das Erstfenster ist abgelaufen. Gerät neu starten, dann in den ersten 10 Minuten setzen.":"Noch kein Passwort gesetzt. Das erste Passwort geht nur aus dem Heimnetz.";
 else if(i.pw&&!i.an&&!i.lokal&&!i.sicher)nein="Anmelden nur im Heimnetz oder über https.";
 $("t-nein").textContent=nein;$("k-nein").hidden=!nein}
 function kopieren(u,b){const ok=()=>{b.textContent="kopiert";setTimeout(()=>b.textContent="Kopieren",1500)};if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(u).then(ok,()=>prompt("Adresse:",u));else prompt("Adresse zum Kopieren:",u)}

@@ -71,6 +71,14 @@ void Kern::begin(const Geraet& g, uint32_t jetzt) {
   start_ = jetzt;
   h_ = passwort::Hash{};
   if (g_.hash_laden && !g_.hash_laden(g_.ctx, h_)) h_ = passwort::Hash{};
+  ops_ = op::Liste{};
+  if (g_.ops_laden && !g_.ops_laden(g_.ctx, ops_)) ops_ = op::Liste{};
+  if (ops_.n > op::kMax) ops_ = op::Liste{};
+}
+
+void Kern::neue_nonce(Sitzung& s) {
+  s.nonce_ok = g_.zufall != nullptr;
+  if (s.nonce_ok) g_.zufall(s.nonce, sizeof s.nonce);
 }
 
 Kern::Sitzung* Kern::finden(int id) {
@@ -92,6 +100,7 @@ void Kern::offen(int id, bool lokal, bool sicher) {
   s->id = id;
   s->lokal = lokal;
   s->sicher = sicher;
+  neue_nonce(*s);
 }
 
 void Kern::zu(int id) {
@@ -104,7 +113,7 @@ bool Kern::angemeldet(int id) const {
 }
 
 uint32_t Kern::erst_rest(uint32_t jetzt) const {
-  if (passwort::gesetzt(h_)) return 0;
+  if (passwort::gesetzt(h_) || ops_.n) return 0;
   uint32_t vergangen = jetzt - start_;
   return vergangen < g_.erstfenster_ms ? (g_.erstfenster_ms - vergangen + 999) / 1000 : 0;
 }
@@ -120,6 +129,14 @@ void Kern::info(const Sitzung& s, uint32_t jetzt, Aus& a) {
   a.zahl(s.lokal ? static_cast<long>(erst_rest(jetzt)) : 0L);
   a.roh(s.lokal ? ",\"lokal\":true" : ",\"lokal\":false");
   a.roh(s.sicher ? ",\"sicher\":true" : ",\"sicher\":false");
+  a.roh(zeigen && ops_.n ? ",\"op\":true" : ",\"op\":false");
+  if (s.nonce_ok && ops_an()) {
+    char h[2 * op::kNonce + 1];
+    op::hex_schreiben(s.nonce, op::kNonce, h);
+    a.roh(",\"nonce\":\"");
+    a.roh(h);
+    a.roh("\"");
+  }
   a.roh(s.an ? ",\"an\":true}" : ",\"an\":false}");
 }
 
@@ -174,6 +191,22 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
       return ende();
     }
     if (bremse(jetzt, a, t)) return ende();
+    char pkh[2 * 32 + 2], sigh[2 * 64 + 2];
+    if (feld(obj, "sig", sigh, sizeof sigh)) {  // OP-Schluessel statt Passwort
+      uint8_t pk[32], sig[64];
+      bool ok = ops_an() && s->nonce_ok && feld(obj, "pk", pkh, sizeof pkh) && op::hex_lesen(pkh, pk, 32) &&
+                op::hex_lesen(sigh, sig, 64) && op::enthalten(ops_, pk) && op::pruefen(pk, s->nonce, "anmelden", sig);
+      neue_nonce(*s);  // jede Einmal-Zahl nur einmal
+      if (!ok) {
+        fehlschlag(jetzt);
+        if (!bremse(jetzt, a, t)) antwort(t, false, "Schluessel unbekannt oder Signatur falsch");
+        return ende();
+      }
+      fehl_ = 0;
+      s->an = true;
+      antwort(t, true, "angemeldet (OP-Schluessel)");
+      return ende();
+    }
     char pw[passwort::kMaxLaenge + 1];
     bool ok = feld(obj, "pw", pw, sizeof pw) && passwort::pruefen(pw, h_);
     nullen(pw, sizeof pw);
@@ -192,6 +225,8 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
       antwort(t, false, "erstes Passwort nur aus dem Heimnetz");
     } else if (passwort::gesetzt(h_)) {
       antwort(t, false, "Passwort ist schon gesetzt");
+    } else if (ops_.n) {
+      antwort(t, false, "schon eingerichtet (OP-Schluessel) - Passwort nach dem Anmelden aendern");
     } else if (!erst_rest(jetzt)) {
       antwort(t, false, "Erstfenster abgelaufen - Geraet neu starten");
     } else {
@@ -211,6 +246,35 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
         antwort(t, true, "Passwort gesetzt, angemeldet");
       }
     }
+    return ende();
+  }
+  if (!strcmp(t, "erstop")) {
+    char pkh[2 * 32 + 2], sigh[2 * 64 + 2];
+    uint8_t pk[32], sig[64];
+    bool form = feld(obj, "pk", pkh, sizeof pkh) && feld(obj, "sig", sigh, sizeof sigh) && op::hex_lesen(pkh, pk, 32) &&
+                op::hex_lesen(sigh, sig, 64);
+    if (!ops_an()) {
+      antwort(t, false, "OP-Schluessel werden hier nicht unterstuetzt");
+    } else if (!s->lokal) {
+      antwort(t, false, "erster OP-Schluessel nur aus dem Heimnetz");
+    } else if (passwort::gesetzt(h_) || ops_.n) {
+      antwort(t, false, "schon eingerichtet - weitere Schluessel nach dem Anmelden");
+    } else if (!erst_rest(jetzt)) {
+      antwort(t, false, "Erstfenster abgelaufen - Geraet neu starten");
+    } else if (!form || !s->nonce_ok || !op::pruefen(pk, s->nonce, "erstop", sig)) {
+      antwort(t, false, "Schluessel oder Signatur ungueltig");
+    } else {
+      op::Liste l;
+      op::hinzufuegen(l, pk);
+      if (!g_.ops_speichern(g_.ctx, l)) {
+        antwort(t, false, "Speichern fehlgeschlagen");
+      } else {
+        ops_ = l;
+        s->an = true;
+        antwort(t, true, "OP-Schluessel eingetragen, angemeldet");
+      }
+    }
+    neue_nonce(*s);
     return ende();
   }
   if (!strcmp(t, "zustand")) {
@@ -284,7 +348,9 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
     char alt[passwort::kMaxLaenge + 1], neu[passwort::kMaxLaenge + 1];
     uint8_t salz[16];
     passwort::Hash h;
-    bool alt_ok = feld(obj, "alt", alt, sizeof alt) && passwort::pruefen(alt, h_);
+    // ohne bisheriges Passwort (nur OP-Schluessel eingerichtet) genuegt die Anmeldung
+    alt[0] = 0;
+    bool alt_ok = !passwort::gesetzt(h_) || (feld(obj, "alt", alt, sizeof alt) && passwort::pruefen(alt, h_));
     bool neu_ok = alt_ok && feld(obj, "neu", neu, sizeof neu) && g_.zufall && (g_.zufall(salz, 16), true) &&
                   passwort::setzen(neu, salz, h, g_.runden);
     nullen(alt, sizeof alt);
@@ -301,6 +367,40 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
       for (auto& x : s_)  // andere Sitzungen abmelden
         if (x.id != id) x.an = false;
       antwort(t, true, "Passwort geaendert");
+    }
+    return ende();
+  }
+  if (!strcmp(t, "opliste")) {
+    a.roh("{\"t\":\"opliste\",\"ops\":[");
+    for (int i = 0; i < ops_.n; ++i) {
+      char h[65];
+      op::hex_schreiben(ops_.pk[i], 32, h);
+      if (i) a.roh(",");
+      a.str(h);
+    }
+    a.roh("]}");
+    return ende();
+  }
+  if (!strcmp(t, "opneu") || !strcmp(t, "opweg")) {
+    char pkh[2 * 32 + 2];
+    uint8_t pk[32];
+    bool neu = !strcmp(t, "opneu");
+    op::Liste l = ops_;
+    if (!ops_an()) {
+      antwort(t, false, "OP-Schluessel werden hier nicht unterstuetzt");
+    } else if (!feld(obj, "pk", pkh, sizeof pkh) || !op::hex_lesen(pkh, pk, 32)) {
+      antwort(t, false, "Schluessel: 64 Hex-Zeichen");
+    } else if (neu && !op::hinzufuegen(l, pk)) {
+      antwort(t, false, l.n >= op::kMax ? "hoechstens 3 OP-Schluessel" : "schon eingetragen");
+    } else if (!neu && !op::entfernen(l, pk)) {
+      antwort(t, false, "nicht eingetragen");
+    } else if (!neu && !l.n && !passwort::gesetzt(h_)) {
+      antwort(t, false, "letzter Zugang - erst ein Passwort setzen");
+    } else if (!g_.ops_speichern(g_.ctx, l)) {
+      antwort(t, false, "Speichern fehlgeschlagen");
+    } else {
+      ops_ = l;
+      antwort(t, true, neu ? "OP-Schluessel eingetragen" : "OP-Schluessel entfernt");
     }
     return ende();
   }

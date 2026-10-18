@@ -14,6 +14,13 @@
 //   abmelden                  -> info
 //   kons {b}                  -> kons {ok, text}                  angemeldet; fester Befehlssatz des Geraets
 //   proto {ab}                -> proto {ab, bis, text}            angemeldet; Protokollzeilen ab Nummer ab
+// OP-Anmeldung per Signatur (18.10.2026, op_anmeldung.h): info enthaelt zusaetzlich "op" (OP-Schluessel vorhanden)
+// und "nonce" (64 hex, Einmal-Zahl dieser Sitzung; nach jedem Versuch neu).
+//   anmelden {pk, sig}        -> anmelden {ok, ...}   sig = BIP-340 ueber op::nachricht(nonce, "anmelden"), pk in der Liste
+//   erstop {pk, sig}          -> erstop {ok, text}    erster OP-Schluessel: nur aus dem Heimnetz, im Erstfenster, nur wenn
+//                                                     weder Passwort noch OP-Schluessel gesetzt; sig ueber Zweck "erstop"
+//   opliste                   -> opliste {ops:[hex]}  angemeldet
+//   opneu {pk} / opweg {pk}   -> {ok, text}           angemeldet; hoechstens op::kMax; der letzte Zugang bleibt
 // Regeln: Anmelden ueber Klartext (ws://) nur aus dem Heimnetz (netz::lokal), ueber wss:// von ueberall.
 // Fehlversuche bremsen alle Verbindungen gemeinsam: ab dem 3. Fehler 5 s, dann doppelt, hoechstens 300 s.
 #pragma once
@@ -21,6 +28,7 @@
 #include <stdint.h>
 
 #include "../krypto/passwort.h"
+#include "op_anmeldung.h"
 
 namespace bcon {
 namespace webui {
@@ -60,6 +68,9 @@ struct Geraet {
   bool (*konsole)(void* ctx, const char* befehl, Aus& a) = nullptr;
   // Protokoll ab Zeilennummer ab: Felder schreiben "ab":n,"bis":m,"text":"..." (bis = naechste Nummer zum Abholen).
   void (*protokoll)(void* ctx, uint32_t ab, Aus& a) = nullptr;
+  // OP-Schluessel (18.10.2026). Ohne diese Rueckrufe ist die Anmeldung per Signatur aus.
+  bool (*ops_laden)(void* ctx, op::Liste& l) = nullptr;
+  bool (*ops_speichern)(void* ctx, const op::Liste& l) = nullptr;
   uint32_t erstfenster_ms = 600000;  // erstes Passwort nur so lange nach dem Start
   uint32_t runden = passwort::kRunden;
 };
@@ -80,7 +91,11 @@ class Kern {
   struct Sitzung {
     int id = -1;
     bool lokal = false, sicher = false, an = false;
+    bool nonce_ok = false;
+    uint8_t nonce[op::kNonce] = {};
   };
+  void neue_nonce(Sitzung& s);
+  bool ops_an() const { return g_.ops_laden && g_.ops_speichern; }
   Sitzung* finden(int id);
   const Sitzung* finden(int id) const;
   void info(const Sitzung& s, uint32_t jetzt, Aus& a);
@@ -90,6 +105,7 @@ class Kern {
 
   Geraet g_;
   passwort::Hash h_;
+  op::Liste ops_;
   uint32_t start_ = 0, sperre_bis_ = 0, fehl_ = 0;
   Sitzung s_[kMaxSitzungen];
 };
