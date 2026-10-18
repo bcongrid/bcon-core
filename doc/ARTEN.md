@@ -39,3 +39,17 @@ Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind
 
 ## Frei / nicht vergeben
 4431 (frei, bewusst, wegen 34431), 4436–4499.
+
+## Box-Bus-Rahmen (ESP-NOW Kanal 1, keine Nostr-Arten)
+Kennbuchstaben nach dem Präfix `b`. Neue Rahmen nur hier vergeben.
+| Rahmen | Inhalt | Wer | Grundlage |
+|---|---|---|---|
+| `bP` | Pinnwand-Eintrag (ohne Signatur) | Box, Funknoten, Telefonzelle | bcon-core `daten/pinnwand` (88766e5) |
+| `bF` | Pinnwand-Folge (+1/erledigt/zurückgezogen) | wie bP | dto. |
+| `bC` | Check-in | wie bP | dto. |
+| `bH` | Hallo/Stand (Zustandsvektor bzw. 4-B-Prüfsumme) | alle am Bus | dto., SVS-Vorschlag „Eine Kennung, ein Siegel“ |
+| `bS` | Nachliefer-Anfrage | alle am Bus | dto. |
+| `bQ` | **Siegel** des Ursprungs: ursprung 6 \| nr u32 \| created_at u32 \| sig 64 (≈ 80 B); Ursprung = erste 6 B des Geräteschlüssels (nicht MAC) | Ursprung (Box, Funknoten für LoRa-Nutzer, Telefonzelle) | **reserviert 18.10.** (Vorschlag Box-Sitzung) |
+| `bZ` | Zeitrahmen (Unix-Zeit, Güte NTP/GPS/Mesh/Handy, Ursprung, signiert) | Funknoten, Telefonzelle senden | **reserviert 18.10.**, KONZEPT_Pinnwand_gemeinsam §13 |
+| `bT` | talk-Rahmen (Sprache, flüchtig) | talk | bcon-core `talk/talk.*` |
+| `bD` | (Datenkanal, **archiviert**, nicht wiederverwenden) | – | – |
