@@ -41,6 +41,11 @@ struct Konfig {
   uint32_t handshake_ms = 8000;      // TLS-Handshake + HTTP-Kopf
   uint32_t ruhe_ms = 300000;         // WebSocket ohne Verkehr -> zu (die App schickt Pings)
   size_t reserve_intern = 40000;     // neue Verbindung nur, wenn intern so viel frei ist
+  // Verbindungen von aussen (nicht netz::lokal): hoechstens so viele gleichzeitig (0 = keine eigene Grenze), damit
+  // Scanner nicht alle Plaetze belegen, und hoechstens fremd_je_min neue je Absendernetz und Minute (0 = aus,
+  // bcon/fremdbremse.h).
+  int fremd_plaetze = 0;
+  uint8_t fremd_je_min = 0;
   const char* const* herkunft = nullptr;  // erlaubte Origins fuer WebSocket, nullptr-terminiert; nullptr = alle
   // true: zusaetzlich die eigene Seite (Origin == http(s)://Host) und Werkzeuge ohne Origin erlauben, alles andere
   // ablehnen - Pflicht, sobald ueber den WebSocket etwas Schuetzenswertes geht (Web-Oberflaeche).
@@ -61,6 +66,8 @@ struct Stand {
   int offen = 0;        // Verbindungen in irgendeinem Zustand
   int websocket = 0;    // davon im WebSocket-Zustand
   uint32_t gesamt = 0, abgelehnt = 0, zeitlimit = 0, tls_fehler = 0, protokoll_fehler = 0, nachrichten = 0;
+  uint32_t fremd = 0;     // angenommene Verbindungen von aussen
+  uint32_t gebremst = 0;  // von aussen abgewiesen (Bremse je Netz oder keine freien Fremd-Plaetze)
 };
 
 #ifdef ESP_PLATFORM

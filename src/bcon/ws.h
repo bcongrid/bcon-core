@@ -48,6 +48,9 @@ struct Anfrage {
   char host[64] = "";
   char origin[96] = "";
   bool upgrade = false;
+  // vom Server gesetzt (nicht aus dem Kopf): Gegenstelle im Heimnetz, Verbindung ueber TLS
+  bool lokal = false;
+  bool sicher = false;
 };
 bool anfrage_lesen(const char* p, size_t n, Anfrage& a);
 // Schutz gegen fremde Webseiten (Cross-Site WebSocket Hijacking): true, wenn die Anfrage von der eigenen Seite kommt

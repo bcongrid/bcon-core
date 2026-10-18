@@ -110,11 +110,14 @@ uint32_t Kern::erst_rest(uint32_t jetzt) const {
 }
 
 void Kern::info(const Sitzung& s, uint32_t jetzt, Aus& a) {
+  // Von aussen vor der Anmeldung weder Geraetename noch Erstfenster (17.10.2026: Scanner finden IP-Zertifikate in
+  // den CT-Logs und rufen die Seite auf).
+  const bool zeigen = s.lokal || s.an;
   a.roh("{\"t\":\"info\",\"name\":");
-  a.str(g_.name);
+  a.str(zeigen ? g_.name : "");
   a.roh(passwort::gesetzt(h_) ? ",\"pw\":true" : ",\"pw\":false");
   a.roh(",\"erst\":");
-  a.zahl(static_cast<long>(erst_rest(jetzt)));
+  a.zahl(s.lokal ? static_cast<long>(erst_rest(jetzt)) : 0L);
   a.roh(s.lokal ? ",\"lokal\":true" : ",\"lokal\":false");
   a.roh(s.sicher ? ",\"sicher\":true" : ",\"sicher\":false");
   a.roh(s.an ? ",\"an\":true}" : ",\"an\":false}");

@@ -93,7 +93,7 @@ $("b-an").onclick=()=>tx({t:"anmelden",pw:$("pw").value});$("pw").onkeydown=e=>{
 $("b-pw").onclick=()=>{if($("p1").value!=$("p2").value)return msg("m-pw",0,"Die neuen Eingaben unterscheiden sich.");tx({t:"pwneu",alt:$("p0").value,neu:$("p1").value})};
 $("b-ab").onclick=()=>tx({t:"abmelden"});
 function an(d){
-if(d.t=="info"){const war=info.an;info=d;$("name").textContent=d.name;document.title=d.name+" · b:con";$("ver").textContent=(d.sicher?"https":"http")+(d.lokal?" · Heimnetz":"")+(d.an?" · angemeldet":"");zugang();if(seite=="e"&&war!==d.an)zeige("e");return}
+if(d.t=="info"){const war=info.an;info=d;$("name").textContent=d.name||"b:con";document.title=d.name?d.name+" · b:con":"b:con";$("ver").textContent=(d.sicher?"https":"http")+(d.lokal?" · Heimnetz":"")+(d.an?" · angemeldet":"");zugang();if(seite=="e"&&war!==d.an)zeige("e");return}
 if(d.t=="zustand"){if(d.f)zustand(d.f);else $("zust").replaceChildren(el("span",{class:"hin"},d.text||""));return}
 if(d.t=="einst"){if(d.f)einst(d.f);return}
 if(d.t=="setzen"){const m=$("m-"+d.k);if(m){m.className="msg "+(d.ok?"ok":"f");m.textContent=d.text}if(d.ok)setTimeout(()=>tx({t:"einst"}),400);return}

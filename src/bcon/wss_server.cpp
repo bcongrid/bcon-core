@@ -21,6 +21,7 @@
 
 #include <new>
 
+#include "fremdbremse.h"
 #include "netz.h"
 
 namespace bcon {
@@ -49,6 +50,7 @@ Konfig g_k;
 // einbindet (Box C3: g_v = 2976 B .bss, ohne den Server je zu nutzen; gefunden 16.10.2026).
 Verb* g_v = nullptr;  // kMax Eintraege
 Stand g_st;
+fremdbremse::Bremse* g_bremse = nullptr;  // erst in start() (siehe g_v)
 int g_lauscher = -1;       // TLS
 int g_lauscher_http = -1;  // Klartext
 SemaphoreHandle_t g_mux = nullptr;
@@ -200,6 +202,8 @@ void kopf_bearbeiten(int i) {
     ++g_st.protokoll_fehler;
     return zu(i);
   }
+  a.lokal = v.lokal;
+  a.sicher = v.tls;
   if (!a.upgrade) {
     http_antworten(v, a);
     return zu(i);
@@ -281,8 +285,7 @@ void rahmen_bearbeiten(int i) {
   }
 }
 
-bool gegenstelle_lokal(const sockaddr_storage& a) {
-  uint8_t ip[16];
+bool gegenstelle_lokal(const sockaddr_storage& a, uint8_t ip[16]) {
   if (a.ss_family == AF_INET) {
     netz::v4_abbilden(reinterpret_cast<const sockaddr_in&>(a).sin_addr.s_addr, ip);
   } else if (a.ss_family == AF_INET6) {
@@ -308,6 +311,18 @@ void annehmen(int lauscher, bool tls) {
     socklen_t al = sizeof a;
     int fd = lwip_accept(lauscher, reinterpret_cast<sockaddr*>(&a), &al);
     if (fd < 0) return;
+    uint8_t ip[16] = {};
+    bool lokal = gegenstelle_lokal(a, ip);
+    if (!lokal) {  // von aussen: Bremse je Netz und eigene Hoechstzahl
+      int fremde = 0;
+      for (int i = 0; i < kMax; ++i)
+        if (g_v[i].z != Z::Frei && !g_v[i].lokal) ++fremde;
+      if ((g_k.fremd_plaetze && fremde >= g_k.fremd_plaetze) || (g_bremse && !g_bremse->erlaubt(ip, jetzt()))) {
+        lwip_close(fd);
+        ++g_st.gebremst;
+        continue;
+      }
+    }
     int frei = -1;
     for (int i = 0; i < g_k.max_verbindungen && i < kMax; ++i)
       if (g_v[i].z == Z::Frei) {
@@ -332,7 +347,8 @@ void annehmen(int lauscher, bool tls) {
     lwip_ioctl(fd, FIONBIO, &an);
     lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &an, sizeof an);
     v.tls = tls;
-    v.lokal = gegenstelle_lokal(a);
+    v.lokal = lokal;
+    if (!lokal) ++g_st.fremd;
     if (tls) {
       mbedtls_ssl_init(&v.ssl);
       if (g_aktiv < 0 || mbedtls_ssl_setup(&v.ssl, &g_satz[g_aktiv].conf) != 0) {
@@ -474,7 +490,9 @@ bool start(const Konfig& k) {
   if (g_mux) return true;
   if (!g_v) g_v = new (std::nothrow) Verb[kMax];
   if (!g_satz) g_satz = new (std::nothrow) Satz[2];
-  if (!g_v || !g_satz) return false;
+  if (!g_bremse) g_bremse = new (std::nothrow) fremdbremse::Bremse;
+  if (!g_v || !g_satz || !g_bremse) return false;
+  g_bremse->setzen(k.fremd_je_min);
   g_k = k;
   if (g_k.max_verbindungen > kMax) g_k.max_verbindungen = kMax;
   bool tls = false;

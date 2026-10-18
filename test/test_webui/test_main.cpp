@@ -1,5 +1,5 @@
 // Kern-Test webui: Erstpasswort (Fenster, Heimnetz), Anmelden (Klartext nur lokal), Bremse, Rechte, Setzen,
-// Passwortwechsel, kaputte Nachrichten.
+// Passwortwechsel, kaputte Nachrichten, nichts preisgeben von aussen.
 #include <stdio.h>
 #include <string.h>
 #include <unity.h>
@@ -102,6 +102,20 @@ void test_hallo_und_erstpw() {
   TEST_ASSERT_TRUE(k.angemeldet(17));
   TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"erstpw\",\"pw\":\"anderes-pw-99\"}", 3000), "schon gesetzt"));
   TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"hallo\"}", 3000), "\"pw\":true,\"erst\":0"));
+}
+
+// 17.10.2026: von aussen vor der Anmeldung weder Name noch Erstfenster; nach der Anmeldung (TLS) wieder mit Name
+void test_hallo_von_aussen() {
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"t\":\"info\",\"name\":\"\",\"pw\":false,\"erst\":0,\"lokal\":false,\"sicher\":false,\"an\":false}",
+      tx(33, "{\"t\":\"hallo\"}", 1000));
+  TEST_ASSERT_EQUAL_STRING(
+      "{\"t\":\"info\",\"name\":\"\",\"pw\":false,\"erst\":0,\"lokal\":false,\"sicher\":true,\"an\":false}",
+      tx(49, "{\"t\":\"hallo\"}", 1000));
+  tx(17, "{\"t\":\"erstpw\",\"pw\":\"geheim-1234\"}", 2000);
+  TEST_ASSERT_NOT_NULL(strstr(tx(49, "{\"t\":\"anmelden\",\"pw\":\"geheim-1234\"}", 3000), "\"ok\":true"));
+  TEST_ASSERT_NOT_NULL(strstr(tx(49, "{\"t\":\"hallo\"}", 3000), "\"name\":\"Funknoten B\""));
+  TEST_ASSERT_NOT_NULL(strstr(tx(33, "{\"t\":\"hallo\"}", 3000), "\"name\":\"\""));
 }
 
 void test_erstfenster_abgelaufen() {
@@ -214,6 +228,7 @@ void test_konsole_protokoll() {
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_hallo_und_erstpw);
+  RUN_TEST(test_hallo_von_aussen);
   RUN_TEST(test_erstfenster_abgelaufen);
   RUN_TEST(test_anmelden_und_rechte);
   RUN_TEST(test_bremse);
