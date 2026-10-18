@@ -1,0 +1,393 @@
+#include "pinnwand.h"
+
+#include <string.h>
+
+#include "../krypto/sha256.h"
+
+namespace bcon {
+namespace pinnwand {
+
+namespace {
+
+// Symbole wie in der b:con-box (UTF-8)
+const Art kAbsichten[] = {
+    {kSuche, "suche", "\xF0\x9F\x99\x8B", 336},      // 🙋 14 Tage
+    {kBiete, "biete", "\xF0\x9F\xA4\x9D", 336},      // 🤝 14 Tage
+    {kInfo, "info", "\xE2\x84\xB9\xEF\xB8\x8F", 168},  // ℹ️ 7 Tage
+    {kTreff, "treff", "\xF0\x9F\x93\x8D", 72},       // 📍 3 Tage (bis Datum: spaeter)
+    {kChat, "chat", "\xF0\x9F\x92\xAC", 72},         // 💬 3 Tage
+    {kVermisst, "vermisst", "\xF0\x9F\x94\x8E", 720},  // 🔎 30 Tage
+};
+const Art kSachgebiete[] = {
+    {kKeins, "", "", 0},
+    {kUnterkunft, "unterkunft", "\xF0\x9F\x8F\xA0", 0},  // 🏠
+    {kTransport, "transport", "\xF0\x9F\x9A\x97", 0},    // 🚗
+    {kNahrung, "nahrung", "\xF0\x9F\x8D\x9E", 0},        // 🍞
+    {kWasser, "wasser", "\xF0\x9F\x92\xA7", 0},          // 💧
+    {kStrom, "strom", "\xE2\x9A\xA1", 0},                // ⚡
+    {kMedizin, "medizin", "\xF0\x9F\x92\x8A", 0},        // 💊
+};
+
+void put16(uint8_t* p, uint16_t v) {
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+}
+void put32(uint8_t* p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+uint32_t get32(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+// Laenge, die hoechstens max Bytes hat und kein UTF-8-Zeichen zerschneidet
+size_t utf8_kuerzen(const char* s, size_t n, size_t max) {
+  if (n <= max) return n;
+  size_t k = max;
+  while (k > 0 && ((uint8_t)s[k] & 0xC0) == 0x80) k--;
+  return k;
+}
+
+size_t name_laenge(const char* name) {
+  size_t n = strnlen(name, kNameMax);
+  return utf8_kuerzen(name, n, kNameMax);
+}
+
+bool name_lesen(const uint8_t* p, size_t n, size_t* off, char* name) {
+  if (*off >= n) return false;
+  size_t l = p[(*off)++];
+  if (l > kNameMax || *off + l > n) return false;
+  memcpy(name, p + *off, l);
+  name[l] = 0;
+  *off += l;
+  return true;
+}
+
+bool kopf(const uint8_t* p, size_t n, char buchstabe) {
+  return n >= 3 && p[0] == 'b' && p[1] == (uint8_t)buchstabe && p[2] == kVersion;
+}
+
+}  // namespace
+
+const Art* absicht(uint8_t code) {
+  for (const Art& a : kAbsichten)
+    if (a.code == code) return &a;
+  return nullptr;
+}
+const Art* sachgebiet(uint8_t code) {
+  for (const Art& a : kSachgebiete)
+    if (a.code == code) return &a;
+  return nullptr;
+}
+const Art* absicht_wort(const char* wort) {
+  if (!wort) return nullptr;
+  for (const Art& a : kAbsichten)
+    if (!strcmp(a.wort, wort)) return &a;
+  return nullptr;
+}
+const Art* sachgebiet_wort(const char* wort) {
+  if (!wort || !*wort) return nullptr;
+  for (const Art& a : kSachgebiete)
+    if (a.code != kKeins && !strcmp(a.wort, wort)) return &a;
+  return nullptr;
+}
+
+bool aus_typ(const char* typ, uint8_t* absicht_out, uint8_t* sach_out) {
+  if (const Art* a = absicht_wort(typ)) {
+    *absicht_out = a->code;
+    *sach_out = kKeins;
+    return true;
+  }
+  if (const Art* s = sachgebiet_wort(typ)) {
+    *absicht_out = kInfo;
+    *sach_out = s->code;
+    return true;
+  }
+  *absicht_out = kChat;
+  *sach_out = kKeins;
+  return false;
+}
+
+const char* als_typ(uint8_t absicht_code, uint8_t sach) {
+  const Art* s = sachgebiet(sach);
+  if (s && s->code != kKeins) return s->wort;
+  const Art* a = absicht(absicht_code);
+  return a ? a->wort : "chat";
+}
+
+RahmenTyp rahmen_typ(const uint8_t* p, size_t n) {
+  if (n < 3 || p[0] != 'b' || p[2] != kVersion) return kKeinRahmen;
+  switch (p[1]) {
+    case 'P': return kEintragR;
+    case 'F': return kFolgeR;
+    case 'C': return kCheckinR;
+    case 'H': return kHalloR;
+    case 'S': return kAnfrageR;
+    default: return kKeinRahmen;
+  }
+}
+
+// ── Eintrag ─────────────────────────────────────────────────
+size_t eintrag_kodieren(const Eintrag& e, uint8_t* out, size_t cap) {
+  size_t nl = name_laenge(e.name);
+  size_t kopf_n = kKopfEintrag + nl;
+  if (cap > kRahmenMax) cap = kRahmenMax;
+  if (cap < kopf_n) return 0;
+  uint8_t* p = out;
+  p[0] = 'b';
+  p[1] = 'P';
+  p[2] = kVersion;
+  memcpy(p + 3, e.ursprung, 6);
+  put32(p + 9, e.nr);
+  p[13] = e.hops;
+  put16(p + 14, e.ziel);
+  p[16] = e.absicht;
+  p[17] = e.sach;
+  put16(p + 18, e.rest_h);
+  put32(p + 20, e.zeit);
+  memcpy(p + 24, e.hash, 4);
+  // p[28..30]: frei (0), Platz fuer spaetere Felder ohne neue Version
+  p[28] = p[29] = p[30] = 0;
+  p[31] = (uint8_t)nl;
+  memcpy(p + 32, e.name, nl);
+  size_t tn = e.text ? utf8_kuerzen(e.text, e.text_n, cap - kopf_n) : 0;
+  if (tn) memcpy(p + kopf_n, e.text, tn);
+  return kopf_n + tn;
+}
+
+bool eintrag_lesen(const uint8_t* p, size_t n, Eintrag& e) {
+  if (!kopf(p, n, 'P') || n < kKopfEintrag || n > kRahmenMax) return false;
+  memcpy(e.ursprung, p + 3, 6);
+  e.nr = get32(p + 9);
+  e.hops = p[13];
+  e.ziel = get16(p + 14);
+  e.absicht = p[16];
+  e.sach = p[17];
+  e.rest_h = get16(p + 18);
+  e.zeit = get32(p + 20);
+  memcpy(e.hash, p + 24, 4);
+  size_t off = 31;
+  if (!name_lesen(p, n, &off, e.name)) return false;
+  if (!absicht(e.absicht) || !sachgebiet(e.sach) || e.nr == 0) return false;
+  e.text = (const char*)p + off;
+  e.text_n = (uint16_t)(n - off);
+  return true;
+}
+
+bool eintrag_hops_setzen(uint8_t* p, size_t n, uint8_t hops) {
+  if (!kopf(p, n, 'P') || n < kKopfEintrag) return false;
+  p[13] = hops;
+  return true;
+}
+
+// ── Folge ───────────────────────────────────────────────────
+size_t folge_kodieren(const Folge& f, uint8_t* out, size_t cap) {
+  if (cap < 32) return 0;
+  out[0] = 'b';
+  out[1] = 'F';
+  out[2] = kVersion;
+  memcpy(out + 3, f.ursprung, 6);
+  put32(out + 9, f.nr);
+  out[13] = f.art;
+  memcpy(out + 14, f.von, 6);
+  put32(out + 20, f.von_nr);
+  memcpy(out + 24, f.geheimnis, 8);
+  return 32;
+}
+
+bool folge_lesen(const uint8_t* p, size_t n, Folge& f) {
+  if (!kopf(p, n, 'F') || n != 32) return false;
+  memcpy(f.ursprung, p + 3, 6);
+  f.nr = get32(p + 9);
+  f.art = p[13];
+  memcpy(f.von, p + 14, 6);
+  f.von_nr = get32(p + 20);
+  memcpy(f.geheimnis, p + 24, 8);
+  return f.art >= kPlus1 && f.art <= kWeg && f.nr != 0 && f.von_nr != 0;
+}
+
+void geheimnis_hash(const uint8_t geheimnis[8], uint8_t hash[4]) {
+  uint8_t h[32];
+  sha256(geheimnis, 8, h);
+  memcpy(hash, h, 4);
+}
+
+bool folge_berechtigt(const Folge& f, const uint8_t hash_des_eintrags[4]) {
+  if (f.art == kPlus1) return true;
+  static const uint8_t null4[4] = {};
+  if (!memcmp(hash_des_eintrags, null4, 4)) return false;  // Eintrag ist nicht zuruecknehmbar
+  uint8_t h[4];
+  geheimnis_hash(f.geheimnis, h);
+  return !memcmp(h, hash_des_eintrags, 4);
+}
+
+// ── Check-in ────────────────────────────────────────────────
+size_t checkin_kodieren(const Checkin& c, uint8_t* out, size_t cap) {
+  size_t nl = name_laenge(c.name);
+  size_t len = 3 + 6 + 4 + 4 + 1 + 1 + nl;
+  if (cap < len || nl == 0) return 0;
+  out[0] = 'b';
+  out[1] = 'C';
+  out[2] = kVersion;
+  memcpy(out + 3, c.ursprung, 6);
+  put32(out + 9, c.nr);
+  put32(out + 13, c.plz);
+  out[17] = c.status;
+  out[18] = (uint8_t)nl;
+  memcpy(out + 19, c.name, nl);
+  return len;
+}
+
+bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c) {
+  if (!kopf(p, n, 'C') || n < 19) return false;
+  memcpy(c.ursprung, p + 3, 6);
+  c.nr = get32(p + 9);
+  c.plz = get32(p + 13);
+  c.status = p[17];
+  size_t off = 18;
+  if (!name_lesen(p, n, &off, c.name)) return false;
+  return off == n && c.name[0] && c.nr != 0 && c.plz <= 99999 && c.status <= kHilfe;
+}
+
+// ── Vektoruhr ───────────────────────────────────────────────
+bool Uhr::setzen(const uint8_t u[6], uint32_t nr) {
+  for (int i = 0; i < n; i++)
+    if (!memcmp(e[i].u, u, 6)) {
+      if (nr > e[i].nr) e[i].nr = nr;
+      return true;
+    }
+  if (n >= kMax) return false;
+  memcpy(e[n].u, u, 6);
+  e[n].nr = nr;
+  n++;
+  return true;
+}
+
+uint32_t Uhr::wert(const uint8_t u[6]) const {
+  for (int i = 0; i < n; i++)
+    if (!memcmp(e[i].u, u, 6)) return e[i].nr;
+  return 0;
+}
+
+size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap) {
+  if (art != kHalloR && art != kAnfrageR) return 0;
+  size_t len = 10 + (size_t)uhr.n * 10;
+  if (uhr.n > Uhr::kMax || cap < len) return 0;
+  out[0] = 'b';
+  out[1] = (uint8_t)art;
+  out[2] = kVersion;
+  memcpy(out + 3, absender, 6);
+  out[9] = uhr.n;
+  for (int i = 0; i < uhr.n; i++) {
+    memcpy(out + 10 + i * 10, uhr.e[i].u, 6);
+    put32(out + 16 + i * 10, uhr.e[i].nr);
+  }
+  return len;
+}
+
+bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6], Uhr& uhr) {
+  RahmenTyp t = rahmen_typ(p, n);
+  if ((t != kHalloR && t != kAnfrageR) || n < 10) return false;
+  uint8_t k = p[9];
+  if (k > Uhr::kMax || n != 10 + (size_t)k * 10) return false;
+  *art = t;
+  memcpy(absender, p + 3, 6);
+  uhr.n = 0;
+  for (int i = 0; i < k; i++) uhr.setzen(p + 10 + i * 10, get32(p + 16 + i * 10));
+  return true;
+}
+
+// ── Nachliefern ─────────────────────────────────────────────
+bool Nachliefern::auftrag(const uint8_t ziel[6], const Uhr& uhr, int max_rahmen, uint32_t jetzt, uint32_t start_in_ms,
+                          uint16_t abstand_ms, RahmenTyp art) {
+  int frei = -1;
+  for (int i = 0; i < kAuftraege; i++) {
+    if (a_[i].belegt && !memcmp(a_[i].ziel, ziel, 6) && a_[i].art == art) {
+      frei = i;  // ersetzen
+      break;
+    }
+    if (!a_[i].belegt && frei < 0) frei = i;
+  }
+  if (frei < 0 || !q_.hoechste || !q_.niedrigste || !q_.lesen || !q_.senden) {
+    verworfen_++;
+    return false;
+  }
+  Auftrag& a = a_[frei];
+  a.belegt = true;
+  memcpy(a.ziel, ziel, 6);
+  a.uhr = uhr;
+  a.cur = q_.hoechste(q_.ctx);
+  a.low = q_.niedrigste(q_.ctx);
+  a.sent = 0;
+  a.max = max_rahmen;
+  a.naechst = jetzt + start_in_ms;
+  a.abstand = abstand_ms;
+  a.art = art;
+  return true;
+}
+
+bool Nachliefern::aktiv() const {
+  for (const Auftrag& a : a_)
+    if (a.belegt) return true;
+  return false;
+}
+
+void Nachliefern::loop(uint32_t jetzt) {
+  static char text[kRahmenMax];
+  static uint8_t rahmen[kRahmenMax];
+  for (Auftrag& a : a_) {
+    if (!a.belegt || (int32_t)(jetzt - a.naechst) < 0) continue;
+    bool einer = false;
+    while (a.cur >= a.low && a.cur > 0 && a.sent < a.max && !einer) {
+      Eintrag e;
+      if (!q_.lesen(a.cur--, e, text, sizeof text, q_.ctx)) continue;
+      if (!memcmp(e.ursprung, a.ziel, 6)) continue;      // eigene kennt die Gegenstelle
+      if (e.nr <= a.uhr.wert(e.ursprung)) continue;      // hat sie schon
+      e.hops = q_.hops_sync;
+      size_t n = eintrag_kodieren(e, rahmen, sizeof rahmen);
+      if (!n) continue;
+      q_.senden(rahmen, n, q_.ctx);
+      a.sent++;
+      gesendet_++;
+      einer = true;
+    }
+    bool mehr = a.cur >= a.low && a.cur > 0 && a.sent < a.max;
+    if (einer && mehr)
+      a.naechst = jetzt + a.abstand;
+    else
+      a.belegt = false;
+  }
+}
+
+// ── Hilfen ──────────────────────────────────────────────────
+void mac_text(const uint8_t m[6], char out[18]) {
+  static const char hx[] = "0123456789ABCDEF";
+  for (int i = 0; i < 6; i++) {
+    out[i * 3] = hx[m[i] >> 4];
+    out[i * 3 + 1] = hx[m[i] & 15];
+    out[i * 3 + 2] = i < 5 ? ':' : 0;
+  }
+}
+
+bool mac_lesen(const char* s, uint8_t m[6]) {
+  int k = 0, halb = -1;
+  for (; *s; s++) {
+    char c = *s;
+    int v;
+    if (c >= '0' && c <= '9') v = c - '0';
+    else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+    else if (c == ':' && halb < 0) continue;
+    else return false;
+    if (halb < 0) halb = v;
+    else {
+      if (k >= 6) return false;
+      m[k++] = (uint8_t)(halb << 4 | v);
+      halb = -1;
+    }
+  }
+  return k == 6 && halb < 0;
+}
+
+}  // namespace pinnwand
+}  // namespace bcon

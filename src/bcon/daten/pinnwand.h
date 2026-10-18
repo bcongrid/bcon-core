@@ -1,0 +1,185 @@
+// bcon_core/pinnwand: gemeinsame Pinnwand am Box-Bus (Apache-2.0), 18.10.2026.
+// Konzept: bcon-mbs docs/umbau/KONZEPT_Pinnwand_gemeinsam_2026-10-18.md (Box, Funknoten, Telefonzelle, App).
+// Ersetzt die Textrahmen POST/CKIN/HELLO/SREQ der b:con-box (bis 2.1.0); nicht rueckwaertskompatibel
+// (Festlegung der Nutzerin 18.10.: "alles noch im Dev-Modus").
+//
+// Inhalt:
+//   - Listen: Absicht und Sachgebiet mit Code, Wort (zugleich Nostr-Tag-Wert), Symbol (UTF-8), Ablauf
+//   - Binaerrahmen fuer ESP-NOW (<= 250 B, ohne Signatur):
+//       "bP" Eintrag   (Nostr Art 4434)        "bF" Folge +1/erledigt/weg (Art 4435 bzw. 5)
+//       "bC" Check-in  (Art 34431)             "bH" Hallo / "bS" Nachliefern-Anfrage (nur Bus, mit Vektoruhr)
+//   - Vektoruhr (je Ursprung hoechste Nummer) und Nachliefern (Antworten zeitversetzt, ein Rahmen je Aufruf)
+// Kein Heap, kein Arduino: native testbar.
+//
+// Rahmen (little endian), Kopf immer: 'b' Kennbuchstabe | u8 Version (1)
+//   bP: ursprung 6 | nr u32 | hops u8 | ziel u16 | absicht u8 | sach u8 | rest_h u16 | zeit u32 | hash 4 | frei 3 (0) |
+//       name: u8 Laenge (<= 32) + Bytes | text: Rest des Rahmens (UTF-8, ohne Null)      Kopf 32 B + Name
+//   bF: ursprung 6 | nr u32 (Bezug: Eintrag) | art u8 | von 6 | von_nr u32 | geheimnis 8               32 B
+//   bC: ursprung 6 | nr u32 | plz u32 (0 = keine) | status u8 | name: u8 Laenge (<= 32) + Bytes
+//   bH/bS: absender 6 | n u8 | n x (ursprung 6 | nr u32)                                     max. 10 + 20*10
+// Felder:
+//   ursprung   MAC des erzeugenden Geraets (Box, Funknoten, Telefonzelle); mit nr die Kennung fuer Doppelte
+//   nr         je Ursprung fortlaufend ab 1 (Eintraege und Check-ins zaehlen getrennt)
+//   hops       bisherige Weiterleitungen (0 = direkt), Weiterleiter setzt +1
+//   ziel       Ziel-PLZ gepackt: (Land << 14) | PLZ4, Land 0 = DE, 1 = AT, 2 = CH; 0 = an alle
+//   rest_h     Restlaufzeit in Stunden ab Empfang (0 = ohne Ablauf); geraeteunabhaengig, braucht keine Uhr
+//   zeit       Unix-Sekunden der Erstellung, 0 = unbekannt
+//   hash       erste 4 B von SHA-256(geheimnis) des Verfassers, 0 = nicht zuruecknehmbar
+//   geheimnis  8 B; bF mit art erledigt/weg gilt nur, wenn hash(geheimnis) zum Eintrag passt
+//
+// Nostr (Uebersetzung durch Telefonzelle/Funknoten, Box-Eintraege signiert der Bote), 1:1:
+//   Art 4434, content = text, created_at = zeit (0: Empfangszeit des Boten)
+//     ["absicht", wort] ["sachgebiet", wort] (nur wenn sach) ["L","bcon.plz"] ["l", <plz-praefix>, "bcon.plz"] je
+//     Stufe (nur wenn ziel) ["expiration", created_at + rest_h*3600] (nur wenn rest_h) ["ursprung", <12 hex>, <nr>]
+//     ["hash", <8 hex>] (nur wenn gesetzt) ["name", name]
+//   Art 4435: ["e", <id des Eintrags>] bzw. ["ursprung", <12 hex>, <nr>] des Bezugs, ["stand", "plus1"|"erledigt"],
+//     ["geheimnis", <16 hex>]; art weg = Art 5 (NIP-09) mit denselben Tags
+//   Art 34431: ["d", <plz>] ["status", "ok"|"hilfe"] ["ursprung", <12 hex>, <nr>], content = Vorname
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace bcon {
+namespace pinnwand {
+
+constexpr uint8_t kVersion = 1;
+constexpr size_t kRahmenMax = 250;  // ESP-NOW v1
+constexpr size_t kNameMax = 32;
+constexpr size_t kKopfEintrag = 32;  // ohne Name
+
+// ── Listen ──────────────────────────────────────────────────
+enum Absicht : uint8_t { kSuche = 1, kBiete = 2, kInfo = 3, kTreff = 4, kChat = 5, kVermisst = 6, kAbsichtEnde };
+enum Sachgebiet : uint8_t {
+  kKeins = 0, kUnterkunft = 1, kTransport = 2, kNahrung = 3, kWasser = 4, kStrom = 5, kMedizin = 6, kSachEnde
+};
+
+struct Art {
+  uint8_t code;
+  const char* wort;    // klein, ohne Umlaut; zugleich Wert im Nostr-Tag
+  const char* symbol;  // UTF-8
+  uint16_t ablauf_h;   // Standard-Restlaufzeit (0 = ohne)
+};
+const Art* absicht(uint8_t code);     // nullptr = unbekannt
+const Art* sachgebiet(uint8_t code);  // nullptr = unbekannt; 0 = kKeins hat einen Eintrag ohne Symbol
+const Art* absicht_wort(const char* wort);
+const Art* sachgebiet_wort(const char* wort);
+// Alte Box-Typen (chat suche biete treff info unterkunft transport nahrung vermisst) abbilden.
+// Sachgebiets-Typen werden zu Absicht info + Sachgebiet. false = unbekannt (dann chat, kKeins).
+bool aus_typ(const char* typ, uint8_t* absicht_out, uint8_t* sach_out);
+// Fuer die Anzeige alter Art: Sachgebiet-Wort, falls gesetzt, sonst Absicht-Wort.
+const char* als_typ(uint8_t absicht, uint8_t sach);
+
+// ── Rahmen ──────────────────────────────────────────────────
+enum RahmenTyp : uint8_t { kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S' };
+RahmenTyp rahmen_typ(const uint8_t* p, size_t n);  // 'b' + bekannter Buchstabe + Version 1
+
+struct Eintrag {
+  uint8_t ursprung[6] = {};
+  uint32_t nr = 0;
+  uint8_t hops = 0;
+  uint16_t ziel = 0;
+  uint8_t absicht = kChat;
+  uint8_t sach = kKeins;
+  uint16_t rest_h = 0;
+  uint32_t zeit = 0;
+  uint8_t hash[4] = {};
+  char name[kNameMax + 1] = {};
+  const char* text = nullptr;  // beim Lesen: Zeiger in den Rahmen (nicht nullterminiert)
+  uint16_t text_n = 0;
+};
+// Kodieren; text wird UTF-8-sicher gekuerzt, wenn er nicht passt. Liefert die Laenge oder 0.
+size_t eintrag_kodieren(const Eintrag& e, uint8_t* out, size_t cap);
+bool eintrag_lesen(const uint8_t* p, size_t n, Eintrag& e);
+// hops im fertigen Rahmen erhoehen (Weiterleiten ohne neu zu kodieren); false = kein Eintrag
+bool eintrag_hops_setzen(uint8_t* p, size_t n, uint8_t hops);
+
+enum FolgeArt : uint8_t { kPlus1 = 1, kErledigt = 2, kWeg = 3 };
+struct Folge {
+  uint8_t ursprung[6] = {};  // Bezug: Eintrag (ursprung, nr)
+  uint32_t nr = 0;
+  uint8_t art = kPlus1;
+  uint8_t von[6] = {};  // wer die Folge erzeugt (Kennung fuer Doppelte: von, von_nr)
+  uint32_t von_nr = 0;
+  uint8_t geheimnis[8] = {};  // bei erledigt/weg Pflicht, bei +1 Nullen
+};
+size_t folge_kodieren(const Folge& f, uint8_t* out, size_t cap);
+bool folge_lesen(const uint8_t* p, size_t n, Folge& f);
+// hash = erste 4 B von SHA-256(geheimnis 8 B)
+void geheimnis_hash(const uint8_t geheimnis[8], uint8_t hash[4]);
+bool folge_berechtigt(const Folge& f, const uint8_t hash_des_eintrags[4]);  // +1 immer; erledigt/weg nur mit Hash
+
+enum CheckinStatus : uint8_t { kOk = 0, kHilfe = 1 };
+struct Checkin {
+  uint8_t ursprung[6] = {};
+  uint32_t nr = 0;
+  uint32_t plz = 0;
+  uint8_t status = kOk;
+  char name[kNameMax + 1] = {};
+};
+size_t checkin_kodieren(const Checkin& c, uint8_t* out, size_t cap);
+bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c);
+
+// ── Vektoruhr, Hallo und Nachliefern-Anfrage ────────────────
+struct Uhr {
+  static constexpr int kMax = 20;
+  struct E {
+    uint8_t u[6];
+    uint32_t nr;
+  };
+  E e[kMax];
+  uint8_t n = 0;
+  // hoechste bekannte Nummer je Ursprung merken (nur groesser); false = Uhr voll und Ursprung neu
+  bool setzen(const uint8_t u[6], uint32_t nr);
+  uint32_t wert(const uint8_t u[6]) const;  // 0 = unbekannt
+};
+// art: kHalloR oder kAnfrageR
+size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap);
+bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6], Uhr& uhr);
+
+// Nachliefern: Antwort auf Hallo/Anfrage. Das Projekt liefert die Eintraege aus seiner Ablage (neueste zuerst,
+// Nummern der Ablage von hoechste() abwaerts bis niedrigste()); gesendet wird, was die Gegenstelle laut ihrer Uhr
+// noch nicht hat und nicht von ihr selbst stammt. Je loop()-Aufruf hoechstens ein Rahmen je Auftrag.
+struct Lieferquelle {
+  uint32_t (*hoechste)(void* ctx) = nullptr;
+  uint32_t (*niedrigste)(void* ctx) = nullptr;
+  // Eintrag num lesen; text in puffer (cap), e.text zeigt darauf. false = nicht (mehr) vorhanden
+  bool (*lesen)(uint32_t num, Eintrag& e, char* puffer, size_t cap, void* ctx) = nullptr;
+  void (*senden)(const uint8_t* p, size_t n, void* ctx) = nullptr;
+  void* ctx = nullptr;
+  uint8_t hops_sync = 5;  // hops in gelieferten Rahmen (Box: TTL - 2, damit noch 2 Weiterleitungen gehen)
+};
+
+class Nachliefern {
+ public:
+  static constexpr int kAuftraege = 3;
+  void begin(const Lieferquelle& q) { q_ = q; }
+  // Auftrag fuer ziel anlegen bzw. den gleichen (ziel, art) ersetzen. false = alle belegt (verworfen() + 1)
+  bool auftrag(const uint8_t ziel[6], const Uhr& uhr, int max_rahmen, uint32_t jetzt, uint32_t start_in_ms,
+               uint16_t abstand_ms, RahmenTyp art);
+  void loop(uint32_t jetzt);
+  uint32_t verworfen() const { return verworfen_; }
+  uint32_t gesendet() const { return gesendet_; }
+  bool aktiv() const;
+
+ private:
+  struct Auftrag {
+    bool belegt = false;
+    uint8_t ziel[6];
+    Uhr uhr;
+    uint32_t cur = 0, low = 0;
+    int sent = 0, max = 0;
+    uint32_t naechst = 0;
+    uint16_t abstand = 0;
+    RahmenTyp art = kHalloR;
+  };
+  Lieferquelle q_;
+  Auftrag a_[kAuftraege];
+  uint32_t verworfen_ = 0, gesendet_ = 0;
+};
+
+// Hilfen
+void mac_text(const uint8_t m[6], char out[18]);  // "AA:BB:CC:DD:EE:FF"
+bool mac_lesen(const char* s, uint8_t m[6]);       // akzeptiert mit oder ohne ':'
+
+}  // namespace pinnwand
+}  // namespace bcon
