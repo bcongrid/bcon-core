@@ -142,7 +142,7 @@ bool empf_im_text(Befehl& b, const char* s) {
     const char* q = p + 1;
     while (*q == ' ') ++q;  // "@ maik" gilt wie "@maik"
     const char* w = q;
-    if (*q == '!') ++q;  // @!0000b0b1 (Knoten-ID aus der @-Liste der App)
+    if (*q == '!') ++q;  // @!0000000b (Knoten-ID aus der @-Liste der App)
     while (!name_ende(*q)) ++q;
     gefunden |= empf_dazu(b, w, static_cast<size_t>(q - w));
     p = q - 1;
@@ -395,6 +395,23 @@ Befehl wortbefehl(char* s) {
     b.art = Art::Sichtbar;
     return b;
   }
+  // Uebersetzer (Konzept bcon-mail §16/§17): Kennung als naechstes Wort, Gross/Klein bleibt (prueft verbinden.h)
+  if (!strcmp(w, "verbinde") || !strcmp(w, "verbinden") || !strcmp(w, "link")) {
+    ohne_satzzeichen(rest);
+    b.art = Art::Verbinde;
+    b.name = wort(&rest);
+    return b;
+  }
+  if (!strcmp(w, "trenne") || !strcmp(w, "trennen") || !strcmp(w, "unlink")) {
+    b.art = Art::Trenne;
+    return b;
+  }
+  if (!strcmp(w, "koppeln") || !strcmp(w, "koppel") || !strcmp(w, "pair")) {
+    ohne_satzzeichen(rest);
+    b.art = Art::Koppeln;
+    b.name = wort(&rest);
+    return b;
+  }
   b.art = Art::Unbekannt;
   return b;
 }
@@ -430,7 +447,8 @@ const char* art_name(Art a) {
                                   "ThemaAntwort", "ThemaLoeschen", "Lage",
                                   "Hilfe",        "Still",         "Laut",         "Info",        "Sprache",
                                   "Regeln",       "Datenschutz",   "Ping",         "Betreiber",   "Unbekannt",
-                                  "Wer",          "Gesehen",       "Nah",          "Unsichtbar",  "Sichtbar"};
+                                  "Wer",          "Gesehen",       "Nah",          "Unsichtbar",  "Sichtbar",
+                                  "Verbinde",     "Trenne",        "Koppeln"};
   size_t i = static_cast<size_t>(a);
   return i < sizeof k / sizeof k[0] ? k[i] : "?";
 }

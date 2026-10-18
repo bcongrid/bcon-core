@@ -6,6 +6,7 @@
 //   # | #t | #t vor 9 | #t 12 | #t Text | a #t 12 Text | x #t 12       Themen
 //   ? | ? mail | still | laut | info | sprache en | !befehl Rest
 //   @ (wer war da) | @name? (zuletzt da) | nah | unsichtbar | sichtbar | @op Text (Mail an den Betreiber)
+//   verbinde <kennung> | trenne | koppeln <relay>   (Uebersetzer LoRa <-> bcon)
 //
 // @-Regel (Konzept §14): im b:con-DM ist jedes @ am Wortanfang ein Mail-Empfaenger, egal wo im Text, hoechstens
 // 3; "@ maik" = "@maik". Text ohne @ ist nie eine Mail (Befehl oder Hilfe). In Befehlen (#thema, a, x, !) bleibt
@@ -50,6 +51,10 @@ enum class Art : uint8_t {
   Nah,            // nah: Stationen und direkt gehoerte Knoten in der Naehe
   Unsichtbar,     // bei @ und @name? nicht erscheinen
   Sichtbar,
+  // Uebersetzer LoRa <-> bcon (Konzept bcon-mail §16/§17, 18.10.2026): name = Kennung (Hex)
+  Verbinde,       // verbinde <bcon-kennung>  (nur PKI-DM, Antwort: Einmal-Code)
+  Trenne,         // trenne
+  Koppeln,        // koppeln <relay-kennung>  (nur vom Admin-Geraet)
 };
 
 constexpr size_t kMaxEmpf = 3;      // Empfaenger je Mail (Konzept §14)

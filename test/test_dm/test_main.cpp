@@ -210,6 +210,27 @@ void test_betreiber() {
   TEST_ASSERT_EQUAL_STRING("#markt 12", b.text);
 }
 
+void test_uebersetzer() {
+  Befehl b = z("VERBINDE 0123ABCDef");
+  ART(Art::Verbinde, b);
+  TEST_ASSERT_EQUAL_STRING("0123ABCDef", b.name);
+  b = z("verbinden 0123abcd.");
+  ART(Art::Verbinde, b);
+  TEST_ASSERT_EQUAL_STRING("0123abcd", b.name);
+  b = z("link deadbeef");
+  ART(Art::Verbinde, b);
+  b = z("verbinde");
+  ART(Art::Verbinde, b);
+  TEST_ASSERT_EQUAL_STRING("", b.name);
+  ART(Art::Trenne, z("TRENNE"));
+  ART(Art::Trenne, z("unlink"));
+  b = z("Koppeln 0123456789abcdef");
+  ART(Art::Koppeln, b);
+  TEST_ASSERT_EQUAL_STRING("0123456789abcdef", b.name);
+  TEST_ASSERT_EQUAL_STRING("Verbinde", art_name(Art::Verbinde));
+  TEST_ASSERT_EQUAL_STRING("Koppeln", art_name(Art::Koppeln));
+}
+
 void test_unbekannt() {
   ART(Art::Leer, z("   "));
   ART(Art::Unbekannt, z("hallo wie gehts"));
@@ -238,6 +259,7 @@ int main() {
   RUN_TEST(test_allgemein);
   RUN_TEST(test_betreiber);
   RUN_TEST(test_unbekannt);
+  RUN_TEST(test_uebersetzer);
   RUN_TEST(test_abstand);
   return UNITY_END();
 }
