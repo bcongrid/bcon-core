@@ -1,5 +1,5 @@
 // Unabhaengige NIP-44-v2-Gegenrechnung (Node + @noble/curves + @noble/hashes + Node-ChaCha20), um bcon/nip44 gegen
-// einen anderen Software-Stapel zu pruefen. Aufruf (noble aus bcon-mbs/tools/relay):
+// einen anderen Software-Stapel zu pruefen. Aufruf (noble aus bcon-relay/tools/relay):
 //   node tools/nip44_ref.mjs <sec1 hex> <pub2 xonly hex> <nonce hex> <klartext>
 // Ausgabe: conversation_key und payload (je eine Zeile).
 import { createCipheriv } from 'node:crypto';
