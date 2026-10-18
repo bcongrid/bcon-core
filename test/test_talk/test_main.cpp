@@ -148,7 +148,7 @@ void test_base40() {
 
 void test_kopf() {
   Kopf k = kopf_std(), r;
-  k.flags = kNotfall | kSprachbox;
+  k.flags = kVorrang | kSprachbox;
   zufall(k.schluessel, 32);
   uint8_t b[kMaxKopfNutz];
   size_t n = kopf_schreiben(k, b, sizeof b);
@@ -157,7 +157,7 @@ void test_kopf() {
   TEST_ASSERT_EQUAL_STRING("LISA", r.name);
   TEST_ASSERT_EQUAL_STRING("DE101", r.region);
   TEST_ASSERT_EQUAL_UINT32(kGruppeAlle, r.ziel);
-  TEST_ASSERT_EQUAL_UINT8(kNotfall | kSprachbox, r.flags);
+  TEST_ASSERT_EQUAL_UINT8(kVorrang | kSprachbox, r.flags);
   TEST_ASSERT_EQUAL_MEMORY(k.schluessel, r.schluessel, 32);
   TEST_ASSERT_FALSE(kopf_lesen(b, n - 1, r));
   strcpy(k.region, "DE\"1");
@@ -490,21 +490,23 @@ void test_ausbau() {
   // Kopf mit Gruppe und Prioritaet; alter Kopf ohne Gruppe bleibt lesbar
   Kopf k = kopf_std(), r;
   k.gruppe = 4711;
-  k.flags = mit_prio(k.flags, 2);
-  TEST_ASSERT_EQUAL(2, prio_von(k.flags));
-  TEST_ASSERT_TRUE(k.flags & kNotfall);
+  k.flags = mit_prio(k.flags, 1);
+  TEST_ASSERT_EQUAL(1, prio_von(k.flags));
+  TEST_ASSERT_TRUE(k.flags & kVorrang);
   zufall(k.schluessel, 32);
   uint8_t b[kMaxKopfNutz];
   size_t n = kopf_schreiben(k, b, sizeof b);
   TEST_ASSERT_TRUE(kopf_lesen(b, n, r));
   TEST_ASSERT_EQUAL_UINT16(4711, r.gruppe);
-  TEST_ASSERT_EQUAL(2, prio_von(r.flags));
+  TEST_ASSERT_EQUAL(1, prio_von(r.flags));
   TEST_ASSERT_TRUE(kopf_lesen(b, n - 2, r));  // Form ohne Gruppe (aelteres Postfach)
   TEST_ASSERT_EQUAL_UINT16(0, r.gruppe);
   TEST_ASSERT_EQUAL(0, prio_von(mit_prio(k.flags, 0)));
-  TEST_ASSERT_FALSE(mit_prio(k.flags, 1) & kNotfall);
+  TEST_ASSERT_FALSE(mit_prio(k.flags, 0) & kVorrang);
+  TEST_ASSERT_EQUAL(1, prio_von(mit_prio(0, 5)));       // mehr als 1 gibt es nicht
+  TEST_ASSERT_EQUAL(1, prio_von(0x40));                  // aeltere Rahmen mit Prio 2 gelten als 1
 
-  // TTL: eigener Wert im Rahmen, Weiterleiten verringert, Grenze greift, 0 = Schluss, Notruf immer
+  // TTL: eigener Wert im Rahmen, Weiterleiten verringert, Grenze greift, 0 = Schluss, "immer" trotzdem
   ttl_setzen(3);
   Sender s;
   auto v = senden(s, kopf_std(), 10);
@@ -525,7 +527,7 @@ void test_ausbau() {
   TEST_ASSERT_TRUE(rahmen_lesen(w, wn, rr));
   TEST_ASSERT_EQUAL(0, rr.ttl);
   TEST_ASSERT_EQUAL(0, weiterleitung(w, wn, w2, sizeof w2));        // verbraucht
-  TEST_ASSERT_TRUE(weiterleitung(w, wn, w2, sizeof w2, 7, true) > 0);  // Notruf: trotzdem
+  TEST_ASSERT_TRUE(weiterleitung(w, wn, w2, sizeof w2, 7, true) > 0);  // immer: trotzdem
   TEST_ASSERT_TRUE(rahmen_lesen(w2, wn, rr));
   TEST_ASSERT_EQUAL(1, rr.ttl);
 

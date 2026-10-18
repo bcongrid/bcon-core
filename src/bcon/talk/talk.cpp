@@ -224,7 +224,7 @@ size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap, uint8
   if (!ttl && !immer) return 0;
   uint8_t neu = ttl ? (uint8_t)(ttl - 1) : 0;
   if (neu > ttl_max) neu = ttl_max;
-  if (immer && !neu) neu = 1;  // Notruf: immer weiterleiten
+  if (immer && !neu) neu = 1;  // immer weiterleiten (TTL bleibt mindestens 1)
   memcpy(out, p, n);
   out[3] = (uint8_t)(neu << 4 | (hops < 15 ? hops + 1 : 15));
   return n;

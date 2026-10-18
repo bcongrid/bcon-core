@@ -20,10 +20,10 @@
 //                Signatur 64 B ueber SHA-256("bcon-chat1" | Nutzlast ohne Signatur)
 //   Typ 5 Bake  (Nr 253, Strom = Zaehler): Name 6 B | Funkmodus u8 | Kanal u8 | Art u8 |
 //                Schluessel 32 B | Signatur 64 B ueber SHA-256("bcon-bake1" | Nutzlast ohne Signatur)   (116 B)
-//                Art: Bits 0-2 = 0 Bake, 1 Modus-Ansage, 2 Ruf "wer da", 3 Notruf, 4 Kanal-Ansage;
+//                Art: Bits 0-2 = 0 Bake, 1 Modus-Ansage, 2 Ruf "wer da", 4 Kanal-Ansage (3 nicht mehr vergeben);
 //                Bit 7 = "Papagei, ignorier mich" (signiert, damit kein anderer es fuer einen setzen kann)
 //   Typ 6 Steuer (Nr 252, Strom = Kennung): Unterart u8 | Daten (unsigniert; Bedeutung legt das Projekt fest,
-//                bcon-talk: Traceroute, Ping, Nachbarliste, Notruf-Ende, Datei-Steuerung)
+//                bcon-talk: Traceroute, Ping, Nachbarliste)
 //   Text-Rahmen duerfen mit ESP-NOW v2 bis 1470 B lang sein; Sprachrahmen bleiben <= 250 B (v1-Geraete hoeren mit).
 // Ursprung = erste 4 Byte des Schluessels. Weiterleiten: bcon::Flood mit origin = Ursprung, seq = seq_von().
 //
@@ -66,22 +66,22 @@ constexpr uint32_t kHoechstdauerMs = 30000;  // §7
 enum Typ : uint8_t { kKopf = 1, kSprache = 2, kEnde = 3, kText = 4, kBake = 5, kSteuer = 6 };
 
 enum Flag : uint8_t {
-  kNotfall = 0x01,     // Vorrang, darf eine belegte Gruppe unterbrechen
+  kVorrang = 0x01,     // Durchsage (Prio 1): darf eine belegte Gruppe unterbrechen; gilt nur von OP-Schluesseln
   kSprachbox = 0x02,   // auch speichern (Gruppenverlauf/Anrufbeantworter)
   kZielGeraet = 0x04,  // Ziel ist ein Geraet (4-Byte-Praefix), sonst eine Sprechgruppe (Base40)
   kZielName = 0x08,    // Ziel ist ein Rufname (ziel = rufname_ziel(name)), privat wie kZielGeraet
   kEcho = 0x10,        // Rueckspielung eines Papageis (Testmodus); wird nie erneut gespiegelt
-  kPrioMaske = 0x60,   // Prioritaet 0..2 in Bit 5-6 (2 = Notruf; setzt zusaetzlich kNotfall)
+  kPrioMaske = 0x60,   // Prioritaet in Bit 5-6: 0 normal, 1 Durchsage (setzt zusaetzlich kVorrang)
   kMitGruppe = 0x80,   // nur Text: Gruppe u16 folgt auf die Zeit
 };
-inline uint8_t prio_von(uint8_t flags) { return (flags & kPrioMaske) >> 5; }
+// Prioritaet 0 oder 1 (18.10.2026: nur noch normal und Durchsage; aeltere Rahmen mit 2/3 gelten als 1)
+inline uint8_t prio_von(uint8_t flags) { return (flags & kPrioMaske) ? 1 : 0; }
 inline uint8_t mit_prio(uint8_t flags, uint8_t prio) {
-  prio = prio > 2 ? 2 : prio;
-  flags = (uint8_t)((flags & ~kPrioMaske) | (prio << 5));
-  return prio == 2 ? (uint8_t)(flags | kNotfall) : (uint8_t)(flags & ~kNotfall);
+  flags = (uint8_t)(flags & ~kPrioMaske);
+  return prio ? (uint8_t)(flags | (1 << 5) | kVorrang) : (uint8_t)(flags & ~kVorrang);
 }
 // Bake-Arten (Bits 0-2 von Bake::art) und Merker (Bit 7)
-enum BakeArt : uint8_t { kBakeNormal = 0, kBakeModus = 1, kBakeRuf = 2, kBakeNotruf = 3, kBakeKanal = 4 };
+enum BakeArt : uint8_t { kBakeNormal = 0, kBakeModus = 1, kBakeRuf = 2, kBakeKanal = 4 };  // 3 nicht mehr vergeben
 constexpr uint8_t kBakeIgnorieren = 0x80;
 // Senden: TTL fuer alle selbst gebauten Rahmen (Vorgabe 7; das Projekt stellt es aus der Einstellung ein)
 void ttl_setzen(uint8_t ttl);
@@ -154,14 +154,14 @@ bool ist_talk(const uint8_t* p, size_t n);  // 'b' 'T' und Version passen
 bool rahmen_lesen(const uint8_t* p, size_t n, Rahmen& r);
 inline uint32_t seq_von(const Rahmen& r) { return (uint32_t)r.strom << 8 | r.nr; }
 // Kopie fuer die Weiterleitung mit Hops + 1 und TTL = min(TTL - 1, ttl_max). Liefert die Laenge oder 0, wenn
-// der Rahmen nicht mehr weitergeleitet werden darf (TTL verbraucht). immer = trotzdem (Notruf), TTL bleibt >= 1.
+// der Rahmen nicht mehr weitergeleitet werden darf (TTL verbraucht). immer = trotzdem, TTL bleibt >= 1.
 size_t weiterleitung(const uint8_t* p, size_t n, uint8_t* out, size_t cap, uint8_t ttl_max = kTtlMax,
                      bool immer = false);
 
 // ---- Text (Chat) --------------------------------------------------------------------------------------------
 struct Text {
   uint32_t ziel = kGruppeAlle;
-  uint8_t flags = 0;            // kNotfall, kZielGeraet, Prioritaet
+  uint8_t flags = 0;            // kVorrang, kZielGeraet, Prioritaet
   uint32_t zeit = 0;
   uint16_t gruppe = 0;
   char name[10] = "";
