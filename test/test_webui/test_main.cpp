@@ -386,6 +386,40 @@ void test_op_ohne_rueckrufe() {
   TEST_ASSERT_NOT_NULL(strstr(tx(17, "{\"t\":\"erstop\",\"pk\":\"00\",\"sig\":\"00\"}", 1000), "nicht unterstuetzt"));
 }
 
+// Geraeteeigene Nachricht ohne Anmeldung (Geraet::frei)
+static int frei(void*, const char* t, const char* p, size_t n, char* text, size_t cap) {
+  if (strcmp(t, "verbinden")) return -1;
+  bool gut = strstr(p, "\"sig\":\"gut\"") && n > 0;
+  snprintf(text, cap, gut ? "verknuepft" : "Signatur falsch");
+  return gut ? 1 : 0;
+}
+
+void test_frei_ohne_anmeldung() {
+  webui::Geraet g;
+  g.name = "x";
+  g.frei = frei;
+  g.zufall = zufall;
+  g.runden = 2;
+  webui::Kern k3;
+  k3.begin(g, 1000);
+  k3.offen(33, false, false);  // Internet, Klartext, nicht angemeldet
+  char o[256];
+  const char* m = "{\"t\":\"verbinden\",\"sig\":\"gut\"}";
+  size_t r = k3.nachricht(33, m, strlen(m), 2000, o, sizeof o);
+  o[r] = 0;
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"verbinden\",\"ok\":true,\"text\":\"verknuepft\"}", o);
+  m = "{\"t\":\"verbinden\",\"sig\":\"boese\"}";
+  r = k3.nachricht(33, m, strlen(m), 2000, o, sizeof o);
+  o[r] = 0;
+  TEST_ASSERT_NOT_NULL(strstr(o, "\"ok\":false"));
+  TEST_ASSERT_EQUAL(0, k3.fehlversuche());  // keine gemeinsame Bremse (sonst sperrt Fremdes die OP-Anmeldung)
+  // andere Nachrichten bleiben geschuetzt
+  m = "{\"t\":\"einst\"}";
+  r = k3.nachricht(33, m, strlen(m), 2000, o, sizeof o);
+  o[r] = 0;
+  TEST_ASSERT_NOT_NULL(strstr(o, "Anmeldung noetig"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_hallo_und_erstpw);
@@ -401,5 +435,6 @@ int main() {
   RUN_TEST(test_op_wiederholung_und_fremd);
   RUN_TEST(test_op_verwalten);
   RUN_TEST(test_op_ohne_rueckrufe);
+  RUN_TEST(test_frei_ohne_anmeldung);
   return UNITY_END();
 }

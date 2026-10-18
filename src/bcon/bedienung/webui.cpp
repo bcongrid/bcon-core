@@ -287,6 +287,14 @@ size_t Kern::nachricht(int id, const char* p, size_t n, uint32_t jetzt, char* ou
     a.roh("]}");
     return ende();
   }
+  if (g_.frei) {  // geraeteeigene Nachricht ohne Anmeldung (prueft das Geraet selbst)
+    char text[160] = "";
+    int r = g_.frei(g_.ctx, t, p, n, text, sizeof text);
+    if (r >= 0) {
+      antwort(t, r > 0, text[0] ? text : (r > 0 ? "erledigt" : "abgelehnt"));
+      return ende();
+    }
+  }
   // ab hier nur angemeldet
   if (!s->an) {
     antwort(t, false, "Anmeldung noetig");

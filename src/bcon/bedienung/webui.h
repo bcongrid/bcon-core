@@ -21,6 +21,8 @@
 //                                                     weder Passwort noch OP-Schluessel gesetzt; sig ueber Zweck "erstop"
 //   opliste                   -> opliste {ops:[hex]}  angemeldet
 //   opneu {pk} / opweg {pk}   -> {ok, text}           angemeldet; hoechstens op::kMax; der letzte Zugang bleibt
+// Geraeteeigene Nachrichten OHNE Anmeldung (18.10.2026): Geraet::frei bekommt jede sonst unbekannte Nachricht vor
+// der Anmeldepruefung und prueft selbst (z. B. Funknoten "verbinden" mit Signatur). Antwort {t, ok, text}.
 // Regeln: Anmelden ueber Klartext (ws://) nur aus dem Heimnetz (netz::lokal), ueber wss:// von ueberall.
 // Fehlversuche bremsen alle Verbindungen gemeinsam: ab dem 3. Fehler 5 s, dann doppelt, hoechstens 300 s.
 #pragma once
@@ -71,6 +73,9 @@ struct Geraet {
   // OP-Schluessel (18.10.2026). Ohne diese Rueckrufe ist die Anmeldung per Signatur aus.
   bool (*ops_laden)(void* ctx, op::Liste& l) = nullptr;
   bool (*ops_speichern)(void* ctx, const op::Liste& l) = nullptr;
+  // Nachricht ohne Anmeldung (Typ t, ganzes JSON p/n). -1 = nicht meine (weiter wie bisher), 0 = abgelehnt,
+  // 1 = erledigt; text: Rueckmeldung. Das Geraet muss selbst pruefen (Signatur o. Ae.), der Kern bremst nicht.
+  int (*frei)(void* ctx, const char* t, const char* p, size_t n, char* text, size_t cap) = nullptr;
   uint32_t erstfenster_ms = 600000;  // erstes Passwort nur so lange nach dem Start
   uint32_t runden = passwort::kRunden;
 };
