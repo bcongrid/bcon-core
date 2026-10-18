@@ -184,7 +184,7 @@ bool eintrag_hops_setzen(uint8_t* p, size_t n, uint8_t hops) {
 
 // ── Folge ───────────────────────────────────────────────────
 size_t folge_kodieren(const Folge& f, uint8_t* out, size_t cap) {
-  if (cap < 32) return 0;
+  if (cap < (f.hat_bezug ? 64u : 32u)) return 0;
   out[0] = 'b';
   out[1] = 'F';
   out[2] = kVersion;
@@ -194,17 +194,21 @@ size_t folge_kodieren(const Folge& f, uint8_t* out, size_t cap) {
   memcpy(out + 14, f.von, 6);
   put32(out + 20, f.von_nr);
   memcpy(out + 24, f.geheimnis, 8);
-  return 32;
+  if (!f.hat_bezug) return 32;
+  memcpy(out + 32, f.bezug_id, 32);
+  return 64;
 }
 
 bool folge_lesen(const uint8_t* p, size_t n, Folge& f) {
-  if (!kopf(p, n, 'F') || n != 32) return false;
+  if (!kopf(p, n, 'F') || (n != 32 && n != 64)) return false;
   memcpy(f.ursprung, p + 3, 6);
   f.nr = get32(p + 9);
   f.art = p[13];
   memcpy(f.von, p + 14, 6);
   f.von_nr = get32(p + 20);
   memcpy(f.geheimnis, p + 24, 8);
+  f.hat_bezug = n == 64;
+  if (f.hat_bezug) memcpy(f.bezug_id, p + 32, 32);
   return f.art >= kPlus1 && f.art <= kWeg && f.nr != 0 && f.von_nr != 0;
 }
 

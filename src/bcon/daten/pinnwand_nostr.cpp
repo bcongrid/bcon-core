@@ -23,8 +23,8 @@ const char* ablegen(EventBau& b, const char* s) { return ablegen(b, s, strlen(s)
 
 const char* hex(EventBau& b, const uint8_t* p, size_t n) {
   static const char z[] = "0123456789abcdef";
-  char t[33];
-  if (n > 16) return nullptr;
+  char t[65];
+  if (n > 32) return nullptr;
   for (size_t i = 0; i < n; i++) {
     t[2 * i] = z[p[i] >> 4];
     t[2 * i + 1] = z[p[i] & 15];
@@ -65,7 +65,7 @@ void beginnen(EventBau& b, uint32_t kind, uint32_t created_at) {
 bool bau_eintrag(const Eintrag& e, uint32_t created_at, uint32_t ablauf, EventBau& b) {
   const Art* a = absicht(e.absicht);
   const Art* s = sachgebiet(e.sach);
-  if (!a || !s || !created_at) return false;
+  if (!a || !s || !created_at || !ablauf) return false;   // ohne expiration nimmt das Relay nichts an
   beginnen(b, e.absicht == kVermisst ? kArtVermisst : kArtEintrag, created_at);
   bool ok = tag(b, 2, "absicht", a->wort);
   if (e.sach != kKeins) ok = ok && tag(b, 2, "sachgebiet", s->wort);
@@ -78,7 +78,7 @@ bool bau_eintrag(const Eintrag& e, uint32_t created_at, uint32_t ablauf, EventBa
     ok = ok && tag(b, 2, "L", "bcon.plz");
     for (size_t k = 2; k <= 6; k++) ok = ok && tag(b, 3, "l", ablegen(b, r, k), "bcon.plz");
   }
-  if (ablauf) ok = ok && tag(b, 2, "expiration", zahl(b, ablauf));
+  ok = ok && tag(b, 2, "expiration", zahl(b, ablauf));
   ok = ok && tag(b, 3, "ursprung", hex(b, e.ursprung, 6), zahl(b, e.nr));
   static const uint8_t null4[4] = {};
   if (memcmp(e.hash, null4, 4)) ok = ok && tag(b, 2, "hash", hex(b, e.hash, 4));
@@ -93,7 +93,9 @@ bool bau_folge(const Folge& f, uint32_t created_at, EventBau& b) {
   if (!created_at || f.art < kPlus1 || f.art > kWeg) return false;
   beginnen(b, f.art == kWeg ? kArtWeg : kArtFolge, created_at);
   static const char* const stand[] = {"", "plus1", "erledigt", "weg"};
-  bool ok = tag(b, 3, "ursprung", hex(b, f.ursprung, 6), zahl(b, f.nr));
+  bool ok = true;
+  if (f.hat_bezug) ok = tag(b, 2, "e", hex(b, f.bezug_id, 32));
+  ok = ok && tag(b, 3, "ursprung", hex(b, f.ursprung, 6), zahl(b, f.nr));
   ok = ok && tag(b, 2, "stand", stand[f.art]);
   if (f.art != kPlus1) ok = ok && tag(b, 2, "geheimnis", hex(b, f.geheimnis, 8));
   ok = ok && tag(b, 3, "von", hex(b, f.von, 6), zahl(b, f.von_nr));

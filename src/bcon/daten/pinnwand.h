@@ -16,6 +16,7 @@
 //   bP: ursprung 6 | nr u32 | hops u8 | ziel u16 | absicht u8 | sach u8 | rest_h u16 | zeit u32 | hash 4 | frei 3 (0) |
 //       name: u8 Laenge (<= 32) + Bytes | text: Rest des Rahmens (UTF-8, ohne Null)      Kopf 32 B + Name
 //   bF: ursprung 6 | nr u32 (Bezug: Eintrag) | art u8 | von 6 | von_nr u32 | geheimnis 8               32 B
+//       [ | bezug_id 32 ]  Nostr-Event-ID des Eintrags (fuer ["e",..], NIP-09), dann 64 B
 //   bC: ursprung 6 | nr u32 | plz u32 (0 = keine) | status u8 | name: u8 Laenge (<= 32) + Bytes
 //   bH/bS: absender 6 | n u8 | n x (ursprung 6 | nr u32)                                     max. 10 + 20*10
 //   bQ: pubkey 32 | nr u32 | art u8 ('P' Eintrag, 'C' Check-in, 'F' Folge) | created_at u32 | ablauf u32 | sig 64  112 B
@@ -106,6 +107,8 @@ struct Folge {
   uint8_t von[6] = {};  // wer die Folge erzeugt (Kennung fuer Doppelte: von, von_nr)
   uint32_t von_nr = 0;
   uint8_t geheimnis[8] = {};  // bei erledigt/weg Pflicht, bei +1 Nullen
+  bool hat_bezug = false;     // Event-ID des Eintrags bekannt (aus seinem Siegel gebaut)
+  uint8_t bezug_id[32] = {};
 };
 size_t folge_kodieren(const Folge& f, uint8_t* out, size_t cap);
 bool folge_lesen(const uint8_t* p, size_t n, Folge& f);

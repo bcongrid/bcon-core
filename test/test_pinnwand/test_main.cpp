@@ -473,11 +473,13 @@ static void test_event_vermisst_folge() {
   v.text = "Bert \"Test\" | gesehen\nam Markt";
   v.text_n = (uint16_t)strlen(v.text);
   EventBau b;
-  TEST_ASSERT_TRUE(bau_eintrag(v, 1792000000, 0, b));
+  TEST_ASSERT_FALSE(bau_eintrag(v, 1792000000, 0, b));   // ohne expiration kein Event (Relay-Pflicht)
+  uint32_t ab = 1792000000 + 168 * 3600;
+  TEST_ASSERT_TRUE(bau_eintrag(v, 1792000000, ab, b));
   TEST_ASSERT_EQUAL_UINT32(kArtVermisst, b.e.kind);
-  siegel_pruefen_fall(b, 2, 'P', 0, "724d57b35e719b5d0f749a82fb997d1a46af7ade541ce7db99f7c1da4f52c5f2",
-                      "1c7b36469d9991aff3baae93356ade46020457438c53aeed25bca6ca5be768cb"
-                      "d05158c1f937e3ead5868c4dcbde97e355b9e56abc60404f408172a2ec72d30e");
+  siegel_pruefen_fall(b, 2, 'P', ab, "37d91cbd12aa2e2e9197628f17bbd979d90f073810bf192818c1392653ae7f41",
+                      "6c8e9557c67db641d724d9aaebb870dc9379606305638daaf671cd1a30a5b30e"
+                      "9eb426ae4aff9dc1ca63113ed2f48a1d72e7b981adba436e515ed471ac62065a");
   Folge f;
   memcpy(f.ursprung, kUrs, 6);
   f.nr = 13;
@@ -486,11 +488,26 @@ static void test_event_vermisst_folge() {
   f.von_nr = 14;
   const uint8_t g[8] = {9, 8, 7, 6, 5, 4, 3, 2};
   memcpy(f.geheimnis, g, 8);
-  TEST_ASSERT_TRUE(bau_folge(f, 1792000060, b));
+  // Bezug: Event-ID von Fall E (8a62a6df...), als ["e", ...] fuer NIP-09
+  const char* eid = "8a62a6dfcd6356338671191895e67973709145e91d5cea16f803330a05bfeb9b";
+  for (int i = 0; i < 32; i++) {
+    unsigned x;
+    sscanf(eid + 2 * i, "%2x", &x);
+    f.bezug_id[i] = (uint8_t)x;
+  }
+  f.hat_bezug = true;
+  uint8_t fr[80];
+  TEST_ASSERT_EQUAL(64, folge_kodieren(f, fr, sizeof fr));   // bF mit Bezug-ID
+  Folge fd;
+  TEST_ASSERT_TRUE(folge_lesen(fr, 64, fd));
+  TEST_ASSERT_TRUE(fd.hat_bezug);
+  TEST_ASSERT_EQUAL_MEMORY(f.bezug_id, fd.bezug_id, 32);
+  TEST_ASSERT_TRUE(bau_folge(fd, 1792000060, b));
   TEST_ASSERT_EQUAL_UINT32(kArtFolge, b.e.kind);
-  siegel_pruefen_fall(b, 14, 'F', 0, "e51db8eaf5db129a554e56429353d2bb0c741247a3e49fc43159931027091c94",
-                      "cef1eb95681fea9d9f51ba55023c1632c0268f263afe78f49382510ac99e0461"
-                      "445111a2697344a5060a93df75663a736fc57e9cce869565e91c99ef2eef4b01");
+  TEST_ASSERT_EQUAL_STRING("e", b.e.tags[0].w[0]);
+  siegel_pruefen_fall(b, 14, 'F', 0, "bcbb0cf5b7ae60e36cc313ccf7b4988dfa946f6e5d29f398b557a3f1ebb45a62",
+                      "1b0dca817155d07c02714a4d89127eea6587788e6714db0ba4577198170e19ff"
+                      "b94d77d0147d792b2c2afd66912781f0e4bcab7167cf4d26dcfb10d3f4e434a8");
   f.art = kWeg;
   TEST_ASSERT_TRUE(bau_folge(f, 1792000060, b));
   TEST_ASSERT_EQUAL_UINT32(kArtWeg, b.e.kind);

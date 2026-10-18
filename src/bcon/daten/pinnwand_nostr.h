@@ -12,13 +12,17 @@
 //   ["sachgebiet", wort]                          nur wenn sach != 0
 //   ["L","bcon.plz"] ["l",<Stufe>,"bcon.plz"]...   nur wenn ziel != 0; Region = Land (DE/AT/CH) + PLZ4, alle Stufen
 //                                                  wie bcon-core region ("DE","DE1","DE10","DE101","DE1011")
-//   ["expiration", "<ablauf>"]                     nur wenn ablauf != 0 (aus dem Siegel)
+//   ["expiration", "<ablauf>"]                     immer (aus dem Siegel, Pflicht)
 //   ["ursprung", <12 hex>, "<nr>"]
 //   ["hash", <8 hex>]                              nur wenn gesetzt
 //   ["name", name]                                 nur wenn nicht leer
+//   expiration ist bei 4434/4432 Pflicht (Relay nimmt sie nur mit expiration <= 7 Tage an): ablauf 0 -> kein Event.
 // Art 4435 (Folge +1/erledigt) bzw. 5 (weg), content = "":
+//   ["e", <64 hex Event-ID des Eintrags>]          nur wenn bekannt (bF mit bezug_id); NIP-09 loescht damit
 //   ["ursprung", <12 hex Bezug>, "<nr>"] ["stand", "plus1"|"erledigt"|"weg"] ["geheimnis", <16 hex>] (nicht bei +1)
 //   ["von", <12 hex>, "<von_nr>"]
+// Relay-Rueckfall ohne e-Tag bzw. fremder Schluessel: erledigt/weg gilt, wenn die ersten 4 B von SHA-256(geheimnis)
+// gleich dem ["hash"] des Eintrags mit gleichem ["ursprung"] sind (geheimnis_hash, pinnwand.h).
 // Check-in (34431) folgt nach Klaerung des Datenschutzes (Name/PLZ oeffentlich?) mit der Konzept-Sitzung.
 #pragma once
 #include <stddef.h>

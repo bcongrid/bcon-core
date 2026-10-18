@@ -100,14 +100,16 @@ i = ident(pk.hex(), ca, 4434, tags, "2 Betten für heute Nacht")
 print("E id    ", i.hex())
 print("E sig   ", sign(sk, i, aux).hex())
 
-# Fall V: Vermisst ohne Ziel, ohne Ablauf, ohne Hash, ohne Name, Text mit Anfuehrungszeichen
-tags = [["absicht", "vermisst"], ["ursprung", urs, "2"]]
+e_id = i.hex()  # ID von Fall E (Bezug fuer F)
+
+# Fall V: Vermisst ohne Ziel, ohne Hash, ohne Name, Ablauf 7 Tage (Pflicht), Text mit Anfuehrungszeichen
+tags = [["absicht", "vermisst"], ["expiration", str(ca + 168 * 3600)], ["ursprung", urs, "2"]]
 i = ident(pk.hex(), ca, 4432, tags, 'Bert "Test" | gesehen\nam Markt')
 print("V id    ", i.hex())
 print("V sig   ", sign(sk, i, aux).hex())
 
 # Fall F: Folge erledigt zu Eintrag 13, von (ursprung, 14), geheimnis 0908070605040302
-tags = [["ursprung", urs, "13"], ["stand", "erledigt"], ["geheimnis", "0908070605040302"], ["von", urs, "14"]]
+tags = [["e", e_id], ["ursprung", urs, "13"], ["stand", "erledigt"], ["geheimnis", "0908070605040302"], ["von", urs, "14"]]
 i = ident(pk.hex(), ca + 60, 4435, tags, "")
 print("F id    ", i.hex())
 print("F sig   ", sign(sk, i, aux).hex())
