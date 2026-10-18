@@ -48,6 +48,7 @@ struct Verb {
   Ausgang aus;
   size_t tls_offen = 0;    // mbedTLS: nach WANT_WRITE mit genau diesen Bytes fortsetzen
   uint32_t stau_seit = 0;  // seit wann der Ring nicht weiterkommt (0 = kein Stau)
+  char pfad[16] = "";      // Pfad der Upgrade-Anfrage (ohne Query, gekuerzt), z. B. "/" oder "/b"
 };
 
 Konfig g_k;
@@ -134,6 +135,7 @@ void zu(int i) {
   v.aus.init(nullptr, 0);
   v.tls_offen = 0;
   v.stau_seit = 0;
+  v.pfad[0] = 0;
   --g_st.offen;
   if (war_ws) {
     --g_st.websocket;
@@ -285,6 +287,10 @@ void kopf_bearbeiten(int i) {
   // Rest hinter dem Kopf (schon ein erster Rahmen) behalten
   memmove(v.puf, v.puf + e, v.n - e);
   v.n -= e;
+  size_t pl = strcspn(a.pfad, "?#");
+  if (pl >= sizeof v.pfad) pl = sizeof v.pfad - 1;
+  memcpy(v.pfad, a.pfad, pl);
+  v.pfad[pl] = 0;
   v.z = Z::Ws;
   v.aktiv = jetzt();
   ++g_st.websocket;
@@ -628,16 +634,29 @@ size_t frei(int id) {
   return f;
 }
 
-void schliessen(int id) {
+void schliessen(int id, uint16_t grund) {
   if (!g_mux) return;
   xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
   int i = slot_von(id);
   if (i >= 0) {
-    uint8_t code[2] = {0x03, 0xE8};  // 1000 normal
+    uint8_t code[2] = {static_cast<uint8_t>(grund >> 8), static_cast<uint8_t>(grund)};
     rahmen_senden(g_v[i], ws::kSchliessen, code, 2);
     zu(i);
   }
   xSemaphoreGiveRecursive(g_mux);
+}
+
+bool pfad_ist(int id, const char* pfad) {
+  int i = slot_von(id);
+  return i >= 0 && !strcmp(g_v[i].pfad, pfad);
+}
+
+void sperren() {
+  if (g_mux) xSemaphoreTakeRecursive(g_mux, portMAX_DELAY);
+}
+
+void freigeben() {
+  if (g_mux) xSemaphoreGiveRecursive(g_mux);
 }
 
 Stand stand() { return g_st; }

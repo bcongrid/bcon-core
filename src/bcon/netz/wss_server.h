@@ -88,7 +88,8 @@ bool senden(int id, const uint8_t* p, size_t n, bool text);
 // Freier Platz im Ausgangsring dieser Verbindung (Bytes fuer Rahmenkopf + Inhalt); ohne Ring SIZE_MAX, ohne
 // Verbindung 0.
 size_t frei(int id);
-void schliessen(int id);
+// grund: WebSocket-Close-Code (1000 normal, 1002 Protokoll, 1003 falscher Datentyp, 1008 Richtlinie)
+void schliessen(int id, uint16_t grund = 1000);
 // Neues Zertifikat ohne Neustart (z. B. ACME-Erneuerung). PEM (mit 0, Laenge inkl. 0) oder DER; mbedTLS kopiert,
 // die Puffer duerfen danach frei werden. Laufende Verbindungen behalten das alte. Ohne bisheriges Zertifikat
 // wird der TLS-Port (Konfig::port) jetzt geoeffnet. false: Zertifikat/Schluessel ungueltig oder der freie Satz
@@ -96,6 +97,12 @@ void schliessen(int id);
 bool zert_setzen(const uint8_t* zert, size_t zert_n, const uint8_t* schluessel, size_t schluessel_n);
 bool sicher(int id);  // WebSocket-Verbindung ueber TLS?
 bool lokal(int id);   // Gegenstelle im Heimnetz (private IPv4, fe80::, ULA, eigenes /64)?
+// Pfad der Upgrade-Anfrage (ohne Query, hoechstens 15 Zeichen), z. B. pfad_ist(id, "/b") in offen().
+bool pfad_ist(int id, const char* pfad);
+// Server-Sperre (rekursiv) von aussen: mehrere Schritte am Stueck, z. B. verschluesseln + senden() in fester
+// Reihenfolge (Noise-Zaehler). Rueckrufe laufen schon unter dieser Sperre. Sperrfolge: diese Sperre vor eigenen.
+void sperren();
+void freigeben();
 Stand stand();
 #endif
 
