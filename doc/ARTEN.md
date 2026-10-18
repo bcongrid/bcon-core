@@ -34,6 +34,13 @@
 | 34431 | Check-in (`d` = PLZ, ≤ 7 Tage) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
 | 34433 | Lage (`d` = PLZ) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
 
+## Annahme an b:con-Relays (Entscheidung der Nutzerin 18.10., umgesetzt in bcon-relay)
+- **Ohne Freischaltung** (wie 4424): 4432 Vermisst, 4433 Warnung, 4434 Pinnwand, 4435 Pinnwand-Folge, 34431 Check-in.
+  - **Pflicht: `expiration`-Tag (NIP-40), höchstens 7 Tage.** Ohne Tag antwortet das Relay `OK false "invalid: kind … needs an expiration tag"`.
+  - Mengenbremse 10 je Minute und Verbindung (gemeinsam mit 4424), entfällt für angemeldete Boten auf der Whitelist (NIP-42 oder Noise `/b`).
+  - Höchstens 2000 lebende Events je Art, gespeichert höchstens 7 Tage.
+- **Mit Freischaltung:** alle anderen Arten, auch 34433 Lage (praktisch nur OP).
+
 ## Keine Nostr-Arten (innere Typen im Mail-Blob)
 Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind keine Nostr-Arten: 14 Text, 4425 Sprachnachricht, 4426 Quittung „zugestellt“, 4427 Erreichbar-Anfrage/-Antwort. Die Nummern 4425–4427 werden deshalb **nicht** als Nostr-Arten vergeben, damit es keine Verwechslung gibt.
 
