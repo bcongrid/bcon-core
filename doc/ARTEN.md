@@ -38,9 +38,9 @@
 - **Ohne Freischaltung** (wie 4424): 4432 Vermisst, 4433 Warnung, 4434 Pinnwand, 4435 Pinnwand-Folge, 34431 Check-in, 5 Löschen.
   - **Pflicht: `expiration`-Tag (NIP-40), höchstens 7 Tage** für 4424, 4432, 4433, 4434, 34431. Ohne Tag antwortet das Relay `OK false "invalid: kind … needs an expiration tag"`.
   - **4435 Pinnwand-Folge:** Ablauf freiwillig, das Relay hält sie höchstens 7 Tage.
-  - **5 Löschen (NIP-09):** Ablauf freiwillig; löscht nur Events desselben pubkey über `e`-Tags.
+  - **5 Löschen (NIP-09):** Ablauf freiwillig; löscht Events desselben pubkey über `e`-Tags, sowie Pinnwand-Einträge über Ursprung + Geheimnis (siehe unten).
   - Mengenbremse 10 je Minute und Verbindung (gemeinsam mit 4424), entfällt für angemeldete Boten auf der Whitelist (NIP-42 oder Noise `/b`) und für Autoren, die selbst auf der Whitelist stehen.
-  - Offen (Relay/Box): Das „weg“-Event aus `pinnwand_nostr` trägt kein `e`-Tag und löscht am Relay deshalb nicht; Vorschläge: `e`-Tag setzen oder Ursprung + Geheimnis im Relay prüfen.
+  - **Geklärt (Relay 26/26, 18.10.):** Art 5 mit Ursprung + Geheimnis löscht den 4434/4432 mit gleichem Ursprung, dessen `hash`-Tag = SHA-256(geheimnis)[0..4] ist, auch bei fremdem pubkey (Bote). Die Box setzt zusätzlich ein `e`-Tag für NIP-09.
   - Höchstens 2000 lebende Events je Art, gespeichert höchstens 7 Tage.
 - **Mit Freischaltung:** alle anderen Arten, auch 34433 Lage (praktisch nur OP).
 
