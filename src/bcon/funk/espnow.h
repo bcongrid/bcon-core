@@ -10,6 +10,10 @@
 //   - LR (Long Range, 250 kbit/s): erst nach Neustart wirksam und muss netzweit gleich sein, sonst einseitige
 //     Verbindungen. Handys am AP sind nicht betroffen (LR nur auf der STA-Schnittstelle).
 //   - Profile: ein Profil setzt mehrere Werte auf einmal (Box: "normal" und "Kurier").
+//   - Allhoeren (18.10.2026, Option, Standard aus; Vorbild bcon-talk funkweg): Die STA-Schnittstelle empfaengt ab
+//     Start b/g/n UND LR, gesendet wird je nach Einstellung normal (802.11b 1 Mbit/s) oder LR (250 kbit/s), Baken
+//     und Hallos auf Wunsch in beiden Arten (espnow_send_beide). Der Hotspot (AP) bleibt b/g/n fuer die Handys.
+//     Je empfangenem Rahmen liefert der Kern Rate und Signalart (Protokoll, ob LR oder normal ankam).
 // Kein String, keine Heap-Anforderung ausser der Queue in espnow_begin(). Nur auf dem Geraet (ESP_PLATFORM).
 #pragma once
 #include <stddef.h>
@@ -24,6 +28,9 @@ constexpr size_t kEspNowMaxLen = 250;  // ESP-NOW v1: hoechstens 250 Byte Nutzda
 struct EspNowFrame {
   uint8_t mac[6];
   int8_t rssi;
+  uint8_t rate;      // rx_ctrl->rate (Rohwert des Treibers; Auswertung LR/normal im Allhoeren-Test)
+  uint8_t sig_mode;  // rx_ctrl->sig_mode: 0 = 802.11b/g (und LR), 1 = HT (11n), 3 = VHT
+  int8_t rauschen;   // rx_ctrl->noise_floor (dBm), SNR = rssi - rauschen
   uint8_t len;
   uint8_t data[kEspNowMaxLen];
 };
@@ -32,6 +39,7 @@ struct EspNowConfig {
   uint8_t channel = 1;     // Mesh-Kanal (Box: 1)
   uint8_t queue_len = 10;  // Empfangs-Queue (Box: 10)
   bool long_range = false; // WIFI_PROTOCOL_LR auf der STA + Rate LORA_250K fuer Broadcast
+  bool allhoeren = false;  // STA empfaengt b/g/n + LR ab Start; Senden: long_range ? LR : 802.11b 1 Mbit/s
 };
 
 struct EspNowStats {
@@ -55,6 +63,10 @@ uint8_t espnow_channel();  // aktueller Kanal des Funkteils
 // true, wenn die Station verbunden ist und ihr Kanal vom Mesh-Kanal abweicht (sta_channel optional).
 bool espnow_channel_island(uint8_t* sta_channel = nullptr);
 bool espnow_long_range();
+// Allhoeren: Sendeart zur Laufzeit umschalten (lr = true: 250 kbit/s LR, sonst 802.11b 1 Mbit/s), ohne Neustart.
+void espnow_sende_lr(bool lr);
+// Broadcast in beiden Arten (zuerst in der eingestellten, dann in der anderen; wartet kurz auf die Rueckmeldung).
+bool espnow_send_beide(const uint8_t* data, size_t len);
 
 // Parameterprofil: Funkparameter, die zusammen umgeschaltet werden. Werte der Box als Vorgaben.
 struct MeshProfile {

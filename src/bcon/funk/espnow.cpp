@@ -32,6 +32,9 @@ void on_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
   EspNowFrame f;
   memcpy(f.mac, info->src_addr, 6);
   f.rssi = info->rx_ctrl ? static_cast<int8_t>(info->rx_ctrl->rssi) : 0;
+  f.rate = info->rx_ctrl ? static_cast<uint8_t>(info->rx_ctrl->rate) : 0;
+  f.sig_mode = info->rx_ctrl ? static_cast<uint8_t>(info->rx_ctrl->sig_mode) : 0;
+  f.rauschen = info->rx_ctrl ? static_cast<int8_t>(info->rx_ctrl->noise_floor) : 0;
   f.len = static_cast<uint8_t>(len);
   memcpy(f.data, data, len);
   if (xQueueSend(g_q, &f, 0) == pdTRUE)
@@ -55,6 +58,21 @@ bool add_peer(const uint8_t mac[6]) {
   pi.encrypt = false;
   return esp_now_add_peer(&pi) == ESP_OK;
 }
+
+// Broadcast-Rate: LR 250 kbit/s oder 802.11b 1 Mbit/s (Allhoeren)
+void bcast_rate(bool lr) {
+  esp_now_rate_config_t rc = {};
+  rc.phymode = lr ? WIFI_PHY_MODE_LR : WIFI_PHY_MODE_11B;
+  rc.rate = lr ? WIFI_PHY_RATE_LORA_250K : WIFI_PHY_RATE_1M_L;
+  rc.ersu = false;
+  rc.dcm = false;
+  esp_now_set_peer_rate_config(kBcast, &rc);
+}
+
+void warten(uint32_t vorher) {
+  for (int i = 0; i < 30 && g_ok + g_fail == vorher; ++i) vTaskDelay(1);
+}
+bool g_sende_lr = false;
 }  // namespace
 
 bool espnow_begin(const EspNowConfig& c) {
@@ -64,7 +82,13 @@ bool espnow_begin(const EspNowConfig& c) {
   esp_now_register_recv_cb(on_recv);
   esp_now_register_send_cb(on_sent);
   if (!add_peer(kBcast)) return false;
-  if (c.long_range) {
+  if (c.allhoeren) {
+    // Hotspot bleibt b/g/n (Handys), die STA (ESP-NOW) hoert b/g/n UND LR
+    esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+    g_sende_lr = c.long_range;
+    bcast_rate(g_sende_lr);
+  } else if (c.long_range) {
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
     esp_now_rate_config_t rc = {};
     rc.phymode = WIFI_PHY_MODE_LR;
@@ -111,7 +135,25 @@ bool espnow_channel_island(uint8_t* sta_channel) {
   return ap.primary != g_cfg.channel;
 }
 
-bool espnow_long_range() { return g_cfg.long_range; }
+bool espnow_long_range() { return g_cfg.allhoeren ? g_sende_lr : g_cfg.long_range; }
+
+void espnow_sende_lr(bool lr) {
+  g_sende_lr = lr;
+  bcast_rate(lr);
+}
+
+bool espnow_send_beide(const uint8_t* data, size_t len) {
+  if (!g_cfg.allhoeren) return espnow_send(data, len);
+  uint32_t v = g_ok + g_fail;
+  bool ok = espnow_send(data, len);  // zuerst in der eingestellten Art
+  warten(v);
+  bcast_rate(!g_sende_lr);
+  v = g_ok + g_fail;
+  ok = espnow_send(data, len) && ok;  // dann in der anderen
+  warten(v);
+  bcast_rate(g_sende_lr);
+  return ok;
+}
 
 }  // namespace bcon
 
