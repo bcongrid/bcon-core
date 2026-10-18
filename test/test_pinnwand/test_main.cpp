@@ -314,6 +314,29 @@ static void test_nachliefern() {
   TEST_ASSERT_TRUE(nl.auftrag(kC, leer, 9, 0, 1000, 10, kHalloR));
   TEST_ASSERT_FALSE(nl.auftrag(kC, leer, 9, 0, 1000, 10, kAnfrageR));
   TEST_ASSERT_EQUAL(1, nl.verworfen());
+
+  // Siegel-Rueckruf: fuer gerade Ablagenummern liegt ein Siegel vor -> bQ direkt vor dem bP
+  Nachliefern n2;
+  lq.siegel = [](uint32_t num, Siegel& s, void*) -> bool {
+    if (num % 2) return false;
+    s.nr = num;
+    s.art = 'P';
+    s.created_at = 1792000000;
+    return true;
+  };
+  n2.begin(lq);
+  ab.gesendet.clear();
+  TEST_ASSERT_TRUE(n2.auftrag(kB, leer, 3, 0, 0, 1, kAnfrageR));
+  for (uint32_t t = 0; t < 50; t++) n2.loop(t);
+  // Ablage 9..1, B (Nummern 4..6) ausgelassen: gesendet 9 (ungerade), 8 (gerade: bQ+bP), 7 -> 4 Rahmen
+  TEST_ASSERT_EQUAL(4, ab.gesendet.size());
+  TEST_ASSERT_EQUAL(kEintragR, rahmen_typ(ab.gesendet[0].data(), ab.gesendet[0].size()));
+  TEST_ASSERT_EQUAL(kSiegelR, rahmen_typ(ab.gesendet[1].data(), ab.gesendet[1].size()));
+  Siegel sg;
+  TEST_ASSERT_TRUE(siegel_lesen(ab.gesendet[1].data(), ab.gesendet[1].size(), sg));
+  TEST_ASSERT_EQUAL(8, sg.nr);
+  TEST_ASSERT_EQUAL(kEintragR, rahmen_typ(ab.gesendet[2].data(), ab.gesendet[2].size()));
+  TEST_ASSERT_EQUAL(kEintragR, rahmen_typ(ab.gesendet[3].data(), ab.gesendet[3].size()));
 }
 
 static void test_mac() {

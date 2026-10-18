@@ -124,6 +124,18 @@ struct Checkin {
 size_t checkin_kodieren(const Checkin& c, uint8_t* out, size_t cap);
 bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c);
 
+// ── Siegel ──────────────────────────────────────────────────
+struct Siegel {
+  uint8_t pubkey[32] = {};  // x-only-Schluessel des Ursprungs; ursprung = pubkey[0..6]
+  uint32_t nr = 0;          // Bezug: (ursprung, nr) des Eintrags / Check-ins / der Folge (von, von_nr)
+  uint8_t art = kEintragR;  // 'P', 'C' oder 'F'
+  uint32_t created_at = 0;  // Unix-Sekunden (Pflicht, > 0)
+  uint32_t ablauf = 0;      // NIP-40 expiration, 0 = ohne
+  uint8_t sig[64] = {};
+};
+size_t siegel_kodieren(const Siegel& s, uint8_t* out, size_t cap);
+bool siegel_lesen(const uint8_t* p, size_t n, Siegel& s);
+
 // ── Vektoruhr, Hallo und Nachliefern-Anfrage ────────────────
 struct Uhr {
   static constexpr int kMax = 20;
@@ -150,6 +162,8 @@ struct Lieferquelle {
   // Eintrag num lesen; text in puffer (cap), e.text zeigt darauf. false = nicht (mehr) vorhanden
   bool (*lesen)(uint32_t num, Eintrag& e, char* puffer, size_t cap, void* ctx) = nullptr;
   void (*senden)(const uint8_t* p, size_t n, void* ctx) = nullptr;
+  // optional: Siegel zu Eintrag num (true = vorhanden); wird als bQ unmittelbar VOR dem bP gesendet
+  bool (*siegel)(uint32_t num, Siegel& s, void* ctx) = nullptr;
   void* ctx = nullptr;
   uint8_t hops_sync = 5;  // hops in gelieferten Rahmen (Box: TTL - 2, damit noch 2 Weiterleitungen gehen)
 };
@@ -187,18 +201,6 @@ class Nachliefern {
 // (FNV-1a, nie 0) - Box, Funknoten, Relay und talk-Bruecke rechnen gleich.
 uint32_t kennung_key(const uint8_t ursprung[6], uint32_t nr);
 void ursprung_aus_pubkey(const uint8_t pubkey[32], uint8_t ursprung[6]);
-
-// ── Siegel ──────────────────────────────────────────────────
-struct Siegel {
-  uint8_t pubkey[32] = {};  // x-only-Schluessel des Ursprungs; ursprung = pubkey[0..6]
-  uint32_t nr = 0;          // Bezug: (ursprung, nr) des Eintrags / Check-ins / der Folge (von, von_nr)
-  uint8_t art = kEintragR;  // 'P', 'C' oder 'F'
-  uint32_t created_at = 0;  // Unix-Sekunden (Pflicht, > 0)
-  uint32_t ablauf = 0;      // NIP-40 expiration, 0 = ohne
-  uint8_t sig[64] = {};
-};
-size_t siegel_kodieren(const Siegel& s, uint8_t* out, size_t cap);
-bool siegel_lesen(const uint8_t* p, size_t n, Siegel& s);
 
 // Hilfen
 void mac_text(const uint8_t m[6], char out[18]);  // "AA:BB:CC:DD:EE:FF"

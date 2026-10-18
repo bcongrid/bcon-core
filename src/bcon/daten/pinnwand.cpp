@@ -341,12 +341,19 @@ void Nachliefern::loop(uint32_t jetzt) {
     bool einer = false;
     while (a.cur >= a.low && a.cur > 0 && a.sent < a.max && !einer) {
       Eintrag e;
-      if (!q_.lesen(a.cur--, e, text, sizeof text, q_.ctx)) continue;
+      uint32_t num = a.cur--;
+      if (!q_.lesen(num, e, text, sizeof text, q_.ctx)) continue;
       if (!memcmp(e.ursprung, a.ziel, 6)) continue;      // eigene kennt die Gegenstelle
       if (e.nr <= a.uhr.wert(e.ursprung)) continue;      // hat sie schon
       e.hops = q_.hops_sync;
       size_t n = eintrag_kodieren(e, rahmen, sizeof rahmen);
       if (!n) continue;
+      Siegel sg;
+      if (q_.siegel && q_.siegel(num, sg, q_.ctx)) {
+        uint8_t sr[112];
+        size_t sn = siegel_kodieren(sg, sr, sizeof sr);
+        if (sn) q_.senden(sr, sn, q_.ctx);
+      }
       q_.senden(rahmen, n, q_.ctx);
       a.sent++;
       gesendet_++;
