@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <bcon/daten/pinnwand.h>
+#include <bcon/daten/pinnwand_nostr.h>
 
 using namespace bcon::pinnwand;
 
@@ -340,6 +341,135 @@ static void test_vektor() {
       hex(r, n).c_str());
 }
 
+
+// ── Kennung, Siegel, deterministischer Event-Bau (Referenz: tools/pinnwand_ref.py, reines Python) ──
+static void test_kennung() {
+  // FNV-1a ueber 6 + 4 Bytes; unabhaengig nachgerechnet
+  uint32_t h = 2166136261u;
+  const uint8_t b[10] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 13, 0, 0, 0};
+  for (uint8_t x : b) h = (h ^ x) * 16777619u;
+  TEST_ASSERT_EQUAL_HEX32(h ? h : 1, kennung_key(kA, 13));
+  TEST_ASSERT_NOT_EQUAL(kennung_key(kA, 13), kennung_key(kA, 14));
+  TEST_ASSERT_NOT_EQUAL(kennung_key(kA, 13), kennung_key(kB, 13));
+  uint8_t pk[32], u[6];
+  for (int i = 0; i < 32; i++) pk[i] = (uint8_t)(0xF0 + i);
+  ursprung_aus_pubkey(pk, u);
+  TEST_ASSERT_EQUAL_MEMORY(pk, u, 6);
+}
+
+static void test_siegel_rahmen() {
+  Siegel s;
+  for (int i = 0; i < 32; i++) s.pubkey[i] = (uint8_t)i;
+  s.nr = 13;
+  s.art = 'P';
+  s.created_at = 1792000000;
+  s.ablauf = 1793209600;
+  for (int i = 0; i < 64; i++) s.sig[i] = (uint8_t)(255 - i);
+  uint8_t r[200];
+  size_t n = siegel_kodieren(s, r, sizeof r);
+  TEST_ASSERT_EQUAL(112, n);
+  TEST_ASSERT_EQUAL(kSiegelR, rahmen_typ(r, n));
+  Siegel d;
+  TEST_ASSERT_TRUE(siegel_lesen(r, n, d));
+  TEST_ASSERT_EQUAL_MEMORY(s.pubkey, d.pubkey, 32);
+  TEST_ASSERT_EQUAL_MEMORY(s.sig, d.sig, 64);
+  TEST_ASSERT_EQUAL_UINT32(1793209600u, d.ablauf);
+  TEST_ASSERT_FALSE(siegel_lesen(r, 111, d));
+  r[39] = 'X';
+  TEST_ASSERT_FALSE(siegel_lesen(r, n, d));
+  s.created_at = 0;
+  TEST_ASSERT_EQUAL(0, siegel_kodieren(s, r, sizeof r));
+}
+
+static const char* kPk = "84bf7562262bbd6940085748f3be6afa52ae317155181ece31b66351ccffa4b0";
+static const uint8_t kSk[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+static const uint8_t kUrs[6] = {0x84, 0xbf, 0x75, 0x62, 0x26, 0x2b};
+static const uint8_t kAux0[32] = {};
+
+static void siegel_pruefen_fall(EventBau& b, uint32_t nr, uint8_t art, uint32_t ablauf, const char* id_hex,
+                                const char* sig_hex) {
+  Siegel s;
+  TEST_ASSERT_TRUE(siegeln(kSk, b, kUrs, nr, art, ablauf, kAux0, s));
+  TEST_ASSERT_EQUAL_STRING(kPk, hex(s.pubkey, 32).c_str());
+  TEST_ASSERT_EQUAL_STRING(sig_hex, hex(s.sig, 64).c_str());
+  TEST_ASSERT_TRUE(siegel_pruefen(b, kUrs, s));
+  // Bote: Siegel ueber den Bus, Event-JSON mit derselben ID
+  uint8_t r[200];
+  size_t n = siegel_kodieren(s, r, sizeof r);
+  Siegel d;
+  TEST_ASSERT_TRUE(siegel_lesen(r, n, d));
+  static char js[1500];
+  uint8_t id[32];
+  TEST_ASSERT_TRUE(event_json(b, kUrs, d, js, sizeof js, id) > 0);
+  TEST_ASSERT_EQUAL_STRING(id_hex, hex(id, 32).c_str());
+  TEST_ASSERT_NOT_NULL(strstr(js, id_hex));
+  TEST_ASSERT_NOT_NULL(strstr(js, sig_hex));
+  // falscher Ursprung oder veraenderte Signatur: kein Event
+  uint8_t falsch[6] = {kUrs[0], kUrs[1], kUrs[2], kUrs[3], kUrs[4], (uint8_t)(kUrs[5] ^ 1)};
+  TEST_ASSERT_EQUAL(0, event_json(b, falsch, d, js, sizeof js));
+  d.sig[10] ^= 1;
+  TEST_ASSERT_EQUAL(0, event_json(b, kUrs, d, js, sizeof js));
+}
+
+static void test_event_eintrag() {
+  Eintrag e = beispiel();
+  memcpy(e.ursprung, kUrs, 6);
+  e.ziel = 1011;  // DE, PLZ 10115 -> PLZ4 1011
+  uint32_t ca = 1792000000, ab = ca + 336 * 3600;
+  EventBau b;
+  TEST_ASSERT_TRUE(bau_eintrag(e, ca, ab, b));
+  TEST_ASSERT_EQUAL_UINT32(kArtEintrag, b.e.kind);
+  TEST_ASSERT_EQUAL(12, b.e.ntags);
+  siegel_pruefen_fall(b, 13, 'P', ab,
+                      "8a62a6dfcd6356338671191895e67973709145e91d5cea16f803330a05bfeb9b",
+                      "24eeb24fdd2d6937f67f9aa96e42d55b53a34a3ce9d7b573fd093c8ca4185bf0"
+                      "42fbdcb79e5569f7cf7eef00912849f8b9239d669542da6526ce3232ddc31c3c");
+  // Bote mit anderem Text (z. B. gekuerzt) -> Siegel passt nicht
+  Siegel s;
+  TEST_ASSERT_TRUE(siegeln(kSk, b, kUrs, 13, 'P', ab, kAux0, s));
+  Eintrag f = e;
+  f.text_n = (uint16_t)(f.text_n - 1);
+  EventBau b2;
+  TEST_ASSERT_TRUE(bau_eintrag(f, ca, ab, b2));
+  TEST_ASSERT_FALSE(siegel_pruefen(b2, kUrs, s));
+  // Siegel eines fremden Schluessels fuer diesen Ursprung wird abgelehnt
+  TEST_ASSERT_FALSE(siegeln(kSk, b, kA, 13, 'P', ab, kAux0, s));
+  // ohne Zeit kein Event
+  TEST_ASSERT_FALSE(bau_eintrag(e, 0, 0, b2));
+}
+
+static void test_event_vermisst_folge() {
+  Eintrag v;
+  memcpy(v.ursprung, kUrs, 6);
+  v.nr = 2;
+  v.absicht = kVermisst;
+  v.text = "Bert \"Test\" | gesehen\nam Markt";
+  v.text_n = (uint16_t)strlen(v.text);
+  EventBau b;
+  TEST_ASSERT_TRUE(bau_eintrag(v, 1792000000, 0, b));
+  TEST_ASSERT_EQUAL_UINT32(kArtVermisst, b.e.kind);
+  siegel_pruefen_fall(b, 2, 'P', 0, "724d57b35e719b5d0f749a82fb997d1a46af7ade541ce7db99f7c1da4f52c5f2",
+                      "1c7b36469d9991aff3baae93356ade46020457438c53aeed25bca6ca5be768cb"
+                      "d05158c1f937e3ead5868c4dcbde97e355b9e56abc60404f408172a2ec72d30e");
+  Folge f;
+  memcpy(f.ursprung, kUrs, 6);
+  f.nr = 13;
+  f.art = kErledigt;
+  memcpy(f.von, kUrs, 6);
+  f.von_nr = 14;
+  const uint8_t g[8] = {9, 8, 7, 6, 5, 4, 3, 2};
+  memcpy(f.geheimnis, g, 8);
+  TEST_ASSERT_TRUE(bau_folge(f, 1792000060, b));
+  TEST_ASSERT_EQUAL_UINT32(kArtFolge, b.e.kind);
+  siegel_pruefen_fall(b, 14, 'F', 0, "e51db8eaf5db129a554e56429353d2bb0c741247a3e49fc43159931027091c94",
+                      "cef1eb95681fea9d9f51ba55023c1632c0268f263afe78f49382510ac99e0461"
+                      "445111a2697344a5060a93df75663a736fc57e9cce869565e91c99ef2eef4b01");
+  f.art = kWeg;
+  TEST_ASSERT_TRUE(bau_folge(f, 1792000060, b));
+  TEST_ASSERT_EQUAL_UINT32(kArtWeg, b.e.kind);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_listen);
@@ -352,5 +482,9 @@ int main() {
   RUN_TEST(test_nachliefern);
   RUN_TEST(test_mac);
   RUN_TEST(test_vektor);
+  RUN_TEST(test_kennung);
+  RUN_TEST(test_siegel_rahmen);
+  RUN_TEST(test_event_eintrag);
+  RUN_TEST(test_event_vermisst_folge);
   return UNITY_END();
 }

@@ -8,6 +8,7 @@
 //   - Binaerrahmen fuer ESP-NOW (<= 250 B, ohne Signatur):
 //       "bP" Eintrag   (Nostr Art 4434)        "bF" Folge +1/erledigt/weg (Art 4435 bzw. 5)
 //       "bC" Check-in  (Art 34431)             "bH" Hallo / "bS" Nachliefern-Anfrage (nur Bus, mit Vektoruhr)
+//       "bQ" Siegel: Signatur des Ursprungs fuer das daraus gebaute Nostr-Event (pinnwand_nostr.h)
 //   - Vektoruhr (je Ursprung hoechste Nummer) und Nachliefern (Antworten zeitversetzt, ein Rahmen je Aufruf)
 // Kein Heap, kein Arduino: native testbar.
 //
@@ -17,8 +18,10 @@
 //   bF: ursprung 6 | nr u32 (Bezug: Eintrag) | art u8 | von 6 | von_nr u32 | geheimnis 8               32 B
 //   bC: ursprung 6 | nr u32 | plz u32 (0 = keine) | status u8 | name: u8 Laenge (<= 32) + Bytes
 //   bH/bS: absender 6 | n u8 | n x (ursprung 6 | nr u32)                                     max. 10 + 20*10
+//   bQ: pubkey 32 | nr u32 | art u8 ('P' Eintrag, 'C' Check-in, 'F' Folge) | created_at u32 | ablauf u32 | sig 64  112 B
 // Felder:
-//   ursprung   MAC des erzeugenden Geraets (Box, Funknoten, Telefonzelle); mit nr die Kennung fuer Doppelte
+//   ursprung   erste 6 B des x-only-Schluessels des erzeugenden Geraets (Box, Funknoten, Telefonzelle), NICHT die
+//              MAC (sie ginge sonst als Tag oeffentlich auf Nostr; Festlegung 18.10.); mit nr die Kennung fuer Doppelte
 //   nr         je Ursprung fortlaufend ab 1 (Eintraege und Check-ins zaehlen getrennt)
 //   hops       bisherige Weiterleitungen (0 = direkt), Weiterleiter setzt +1
 //   ziel       Ziel-PLZ gepackt: (Land << 14) | PLZ4, Land 0 = DE, 1 = AT, 2 = CH; 0 = an alle
@@ -70,7 +73,9 @@ bool aus_typ(const char* typ, uint8_t* absicht_out, uint8_t* sach_out);
 const char* als_typ(uint8_t absicht, uint8_t sach);
 
 // ── Rahmen ──────────────────────────────────────────────────
-enum RahmenTyp : uint8_t { kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S' };
+enum RahmenTyp : uint8_t {
+  kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S', kSiegelR = 'Q'
+};
 RahmenTyp rahmen_typ(const uint8_t* p, size_t n);  // 'b' + bekannter Buchstabe + Version 1
 
 struct Eintrag {
@@ -176,6 +181,24 @@ class Nachliefern {
   Auftrag a_[kAuftraege];
   uint32_t verworfen_ = 0, gesendet_ = 0;
 };
+
+// ── Kennung ─────────────────────────────────────────────────
+// Eine Kennung fuer alle b:con-Inhalte: (ursprung 6 B, nr u32). Hash fuer FpTable/Flood ueber die 10 Bytes
+// (FNV-1a, nie 0) - Box, Funknoten, Relay und talk-Bruecke rechnen gleich.
+uint32_t kennung_key(const uint8_t ursprung[6], uint32_t nr);
+void ursprung_aus_pubkey(const uint8_t pubkey[32], uint8_t ursprung[6]);
+
+// ── Siegel ──────────────────────────────────────────────────
+struct Siegel {
+  uint8_t pubkey[32] = {};  // x-only-Schluessel des Ursprungs; ursprung = pubkey[0..6]
+  uint32_t nr = 0;          // Bezug: (ursprung, nr) des Eintrags / Check-ins / der Folge (von, von_nr)
+  uint8_t art = kEintragR;  // 'P', 'C' oder 'F'
+  uint32_t created_at = 0;  // Unix-Sekunden (Pflicht, > 0)
+  uint32_t ablauf = 0;      // NIP-40 expiration, 0 = ohne
+  uint8_t sig[64] = {};
+};
+size_t siegel_kodieren(const Siegel& s, uint8_t* out, size_t cap);
+bool siegel_lesen(const uint8_t* p, size_t n, Siegel& s);
 
 // Hilfen
 void mac_text(const uint8_t m[6], char out[18]);  // "AA:BB:CC:DD:EE:FF"

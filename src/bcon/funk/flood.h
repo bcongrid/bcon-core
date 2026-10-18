@@ -22,6 +22,13 @@ struct FloodParams {
   uint16_t jitter_min_ms = 50;   // Zufallsverzoegerung vor dem Weiterleiten
   uint16_t jitter_max_ms = 200;
   uint8_t dup_k = 2;             // so viele gehoerte Duplikate unterdruecken die eigene Weiterleitung (0 = nie)
+  // Option (18.10.2026, Standard aus, bestehende Nutzer unveraendert): Wartezeit nach Empfangsstaerke statt reinem
+  // Zufall (Prinzip wie Meshtastic, nachgebaut): schwacher Empfang (weit weg) wartet kurz, starker (nah) lange.
+  // So leitet der Weiteste zuerst weiter, die Nahen hoeren ihn und sparen (dup_k). Braucht FloodMsg::rssi.
+  bool rssi_staffel = false;
+  int8_t rssi_stark = -40;    // ab hier (und staerker) volle Wartezeit jitter_max_ms
+  int8_t rssi_schwach = -90;  // bis hier (und schwaecher) minimale Wartezeit jitter_min_ms
+  int8_t rssi_schwelle = 0;   // 0 = aus; sonst: staerker als dieser Wert empfangen -> gar nicht weiterleiten
 };
 
 struct FloodStats {
@@ -33,6 +40,7 @@ struct FloodStats {
   uint32_t suppressed = 0;  // wegen K Duplikaten verworfen
   uint32_t filtered = 0;    // Filter (Routing) sagte nein
   uint32_t ttl_end = 0;     // hops >= ttl
+  uint32_t nah = 0;         // wegen rssi_schwelle nicht weitergeleitet (Absender ganz nah)
   uint32_t full = 0;        // Relay-Puffer voll
 };
 
@@ -43,6 +51,7 @@ struct FloodMsg {
   uint8_t hops;
   const uint8_t* data;  // empfangene Bytes (nur waehrend des Aufrufs gueltig)
   size_t len;
+  int8_t rssi = 0;      // Empfangsstaerke in dBm, 0 = unbekannt (dann wie ohne Option)
 };
 
 class Flood {

@@ -36,6 +36,11 @@ void nostr_id(const uint8_t pubkey[32], const NostrEvent& e, uint8_t id[32]);
 size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_t* aux32, char* out, size_t cap,
                          uint8_t id_out[32] = nullptr);
 
+// Event-Objekt mit gegebener Signatur schreiben (z. B. Bote, der ein fremdes Siegel weiterreicht), Form wie
+// nostr_event_bauen. Prueft die Signatur NICHT (dafuer nostr_id + schnorr_pruefen). Liefert die Laenge oder 0.
+size_t nostr_event_schreiben(const uint8_t pubkey[32], const uint8_t sig[64], const NostrEvent& e, char* out,
+                             size_t cap, uint8_t id_out[32] = nullptr);
+
 // String als JSON nach NIP-01 maskiert in Anfuehrungszeichen schreiben ("..."). Liefert die Laenge ohne
 // Nullbyte oder 0, wenn out zu klein ist (out == nullptr: nur Laenge berechnen).
 size_t nostr_text(const char* s, char* out, size_t cap);

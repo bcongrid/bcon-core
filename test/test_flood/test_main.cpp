@@ -224,6 +224,48 @@ void test_jitter_window() {
   TEST_ASSERT_EQUAL_INT(8, sent);
 }
 
+
+// Option rssi_staffel (Standard aus): schwacher Empfang leitet frueh weiter, starker spaet; Schwelle "nah".
+static int g_sent_rssi = 0;
+static uint32_t g_last_send = 0;
+static uint32_t g_jetzt = 0;
+void test_rssi_staffel() {
+  FloodParams p;
+  TEST_ASSERT_FALSE(p.rssi_staffel);  // Standard: aus (talk, Funknoten unveraendert)
+  p.rssi_staffel = true;
+  p.jitter_min_ms = 50;
+  p.jitter_max_ms = 210;
+  uint8_t d[9] = {};
+  // je Fall eine frische Instanz: Zeitpunkt der Sendung messen
+  auto sendzeit = [&](int8_t rssi) -> uint32_t {
+    Flood f;
+    g_sent_rssi = 0;
+    TEST_ASSERT_TRUE(f.begin(4, 32, 64, p, [](const uint8_t*, size_t, void*) { ++g_sent_rssi; g_last_send = g_jetzt; },
+                             nullptr, rnd));
+    FloodMsg m{0xA0, 1, 0, d, sizeof d, rssi};
+    f.on_receive(m, d, sizeof d, 0);
+    for (g_jetzt = 0; g_jetzt <= 400 && !g_sent_rssi; ++g_jetzt) f.loop(g_jetzt);
+    TEST_ASSERT_EQUAL_INT(1, g_sent_rssi);
+    return g_last_send;
+  };
+  uint32_t weit = sendzeit(-95), mitte = sendzeit(-65), nah = sendzeit(-40);
+  TEST_ASSERT_TRUE(weit >= 50 && weit <= 50 + 20);     // Spanne 160, Streuung bis 20
+  TEST_ASSERT_TRUE(mitte >= 50 + 80 && mitte <= 50 + 100);
+  TEST_ASSERT_TRUE(nah >= 50 + 160 && nah <= 210);
+  TEST_ASSERT_TRUE(weit < mitte && mitte < nah);
+  // ohne RSSI (0): wie ohne Option im Fenster
+  uint32_t ohne = sendzeit(0);
+  TEST_ASSERT_TRUE(ohne >= 50 && ohne <= 210);
+  // Schwelle: sehr nah empfangen -> nicht weiterleiten
+  p.rssi_schwelle = -35;
+  Flood f;
+  TEST_ASSERT_TRUE(f.begin(4, 32, 64, p, [](const uint8_t*, size_t, void*) {}, nullptr, rnd));
+  FloodMsg m{0xA1, 1, 0, d, sizeof d, -30};
+  TEST_ASSERT_EQUAL(Flood::kFresh, f.on_receive(m, d, sizeof d, 0));
+  TEST_ASSERT_EQUAL_UINT32(1, f.stats().nah);
+  TEST_ASSERT_EQUAL_UINT32(0, f.stats().scheduled);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_chain_ttl);
@@ -233,5 +275,6 @@ int main(int, char**) {
   RUN_TEST(test_filter);
   RUN_TEST(test_buffer_full);
   RUN_TEST(test_jitter_window);
+  RUN_TEST(test_rssi_staffel);
   return UNITY_END();
 }

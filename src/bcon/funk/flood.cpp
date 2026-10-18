@@ -91,13 +91,25 @@ Flood::Result Flood::on_receive(const FloodMsg& m, const uint8_t* relay, size_t 
     ++st_.filtered;
     return kFresh;
   }
+  if (p_.rssi_schwelle && m.rssi && m.rssi > p_.rssi_schwelle) {
+    ++st_.nah;
+    return kFresh;
+  }
   if (relay_len > max_frame_) relay_len = max_frame_;
   for (size_t i = 0; i < nslots_; ++i) {
     Slot& s = slots_[i];
     if (s.used) continue;
     uint32_t span = p_.jitter_max_ms > p_.jitter_min_ms ? p_.jitter_max_ms - p_.jitter_min_ms : 0;
-    s = {m.origin, m.seq, now_ms + p_.jitter_min_ms + (span ? rnd_() % (span + 1) : 0),
-         static_cast<uint16_t>(relay_len), 0, true};
+    uint32_t warte = span ? rnd_() % (span + 1) : 0;
+    if (p_.rssi_staffel && m.rssi && p_.rssi_stark > p_.rssi_schwach) {
+      // Anteil 0 (schwach/weit) .. 1 (stark/nah) der Spanne, dazu Zufall bis 1/8 der Spanne gegen Gleichstand
+      int32_t r = m.rssi < p_.rssi_schwach ? p_.rssi_schwach : (m.rssi > p_.rssi_stark ? p_.rssi_stark : m.rssi);
+      uint32_t teil = (uint32_t)(r - p_.rssi_schwach) * span / (uint32_t)(p_.rssi_stark - p_.rssi_schwach);
+      uint32_t streu = span / 8;
+      warte = teil + (streu ? rnd_() % (streu + 1) : 0);
+      if (warte > span) warte = span;
+    }
+    s = {m.origin, m.seq, now_ms + p_.jitter_min_ms + warte, static_cast<uint16_t>(relay_len), 0, true};
     memcpy(buf_ + i * max_frame_, relay, relay_len);
     ++st_.scheduled;
     return kFresh;

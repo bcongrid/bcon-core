@@ -123,6 +123,7 @@ RahmenTyp rahmen_typ(const uint8_t* p, size_t n) {
     case 'C': return kCheckinR;
     case 'H': return kHalloR;
     case 'S': return kAnfrageR;
+    case 'Q': return kSiegelR;
     default: return kKeinRahmen;
   }
 }
@@ -357,6 +358,42 @@ void Nachliefern::loop(uint32_t jetzt) {
     else
       a.belegt = false;
   }
+}
+
+// ── Kennung ─────────────────────────────────────────────────
+uint32_t kennung_key(const uint8_t ursprung[6], uint32_t nr) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < 6; i++) h = (h ^ ursprung[i]) * 16777619u;
+  for (int i = 0; i < 4; i++) h = (h ^ (uint8_t)(nr >> (8 * i))) * 16777619u;
+  return h ? h : 1;
+}
+
+void ursprung_aus_pubkey(const uint8_t pubkey[32], uint8_t ursprung[6]) { memcpy(ursprung, pubkey, 6); }
+
+// ── Siegel ──────────────────────────────────────────────────
+size_t siegel_kodieren(const Siegel& s, uint8_t* out, size_t cap) {
+  if (cap < 112 || !s.created_at) return 0;
+  out[0] = 'b';
+  out[1] = 'Q';
+  out[2] = kVersion;
+  memcpy(out + 3, s.pubkey, 32);
+  put32(out + 35, s.nr);
+  out[39] = s.art;
+  put32(out + 40, s.created_at);
+  put32(out + 44, s.ablauf);
+  memcpy(out + 48, s.sig, 64);
+  return 112;
+}
+
+bool siegel_lesen(const uint8_t* p, size_t n, Siegel& s) {
+  if (!kopf(p, n, 'Q') || n != 112) return false;
+  memcpy(s.pubkey, p + 3, 32);
+  s.nr = get32(p + 35);
+  s.art = p[39];
+  s.created_at = get32(p + 40);
+  s.ablauf = get32(p + 44);
+  memcpy(s.sig, p + 48, 64);
+  return s.nr != 0 && s.created_at != 0 && (s.art == 'P' || s.art == 'C' || s.art == 'F');
 }
 
 // ── Hilfen ──────────────────────────────────────────────────

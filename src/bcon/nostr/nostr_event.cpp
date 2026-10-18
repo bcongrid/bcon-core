@@ -120,6 +120,14 @@ size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_
   if (!schnorr_signieren(sk, null32, nullptr, sig, pk)) return 0;
   nostr_id(pk, e, id);
   if (!schnorr_signieren(sk, id, aux32, sig)) return 0;
+  return nostr_event_schreiben(pk, sig, e, out, cap, id_out);
+}
+
+size_t nostr_event_schreiben(const uint8_t pk[32], const uint8_t sig[64], const NostrEvent& e, char* out,
+                             size_t cap, uint8_t id_out[32]) {
+  if (!out || !cap || !tags_gueltig(e)) return 0;
+  uint8_t id[32];
+  nostr_id(pk, e, id);
   Ziel z(out, cap, nullptr);
   z.put("{\"id\":\"");
   z.hex(id, 32);
