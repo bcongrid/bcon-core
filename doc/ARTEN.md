@@ -2,7 +2,7 @@
 
 **Regel:** Neue Nummern werden **nur hier** vergeben. Gepflegt von der Konzept-Sitzung (Koordination). Wer eine Nummer braucht, trägt sie als „reserviert“ ein bzw. fragt dort an.
 **Bereiche (NIP-01):** 1000–9999 normal (gespeichert), 10000–19999 ersetzbar (eine je Schlüssel), 20000–29999 flüchtig, 30000–39999 ersetzbar mit `d`-Tag.
-**Stand:** 18.10.2026
+**Stand:** 18.10.2026 (abends: Pinnwand 4434/4435)
 
 ## Standard-Arten, die wir nutzen
 | Art | Name | Nutzung bei b:con |
@@ -27,6 +27,8 @@
 | 4430 | Abrufauftrag an fremder Zelle (vom Nutzer signiert, Ablauf 10 min) | normal | App, Relay | SPEZ bcon-mail §6 |
 | 4432 | Vermisst | normal | Box, Relay | **reserviert 18.10.** (Vorschlag Relay-Sitzung, Box) |
 | 4433 | Warnung | normal | Box, Relay | **reserviert 18.10.** |
+| 4434 | **Pinnwand-Eintrag** (content = Text; Tags: Absicht, Sachgebiet, `bcon.plz`-Region, NIP-40-Ablauf, Ursprung + Nummer; Box-Einträge ohne Schlüssel signiert der Bote, Ursprung im Tag) | normal | Box, Funknoten, Telefonzelle, App | **reserviert 18.10.**, KONZEPT_Pinnwand_gemeinsam §11 |
+| 4435 | Pinnwand-Folge („+1“ / „erledigt“, `["e", <Eintrag>]`, `["stand", …]`); „zurückgezogen“ = Art 5 | normal | wie 4434 | **reserviert 18.10.** |
 | 14404 | BBS-Meldung (KEY-Advert) | ersetzbar | Station (läuft aus) | bcon-mbs |
 | 34420 | LoRa-Postfach-Eintrag (`d` = `mt:!…`/`mc:…`, vom Funknoten signiert) | ersetzbar mit d | Funknoten, Relay | SPEZ bcon-mail §3a (vorläufig) |
 | 34431 | Check-in (`d` = PLZ, ≤ 7 Tage) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
@@ -36,4 +38,4 @@
 Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind keine Nostr-Arten: 14 Text, 4425 Sprachnachricht, 4426 Quittung „zugestellt“, 4427 Erreichbar-Anfrage/-Antwort. Die Nummern 4425–4427 werden deshalb **nicht** als Nostr-Arten vergeben, damit es keine Verwechslung gibt.
 
 ## Frei / nicht vergeben
-4431 (frei, bewusst, wegen 34431), 4434–4499.
+4431 (frei, bewusst, wegen 34431), 4436–4499.
