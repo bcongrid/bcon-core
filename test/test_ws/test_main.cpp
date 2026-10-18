@@ -132,6 +132,17 @@ void test_anfrage() {
   TEST_ASSERT_TRUE(ws::anfrage_lesen(g, strlen(g), a));
   TEST_ASSERT_FALSE(a.upgrade);
   TEST_ASSERT_EQUAL_STRING("/index.html", a.pfad);
+  TEST_ASSERT_FALSE(a.will_nostr);
+  TEST_ASSERT_FALSE(a.will_html);
+  // Accept: NIP-11 (Nostr-Client) und Browser unterscheiden
+  const char* n11 = "GET / HTTP/1.1\r\nHost: x\r\nAccept: Application/Nostr+JSON\r\n\r\n";
+  TEST_ASSERT_TRUE(ws::anfrage_lesen(n11, strlen(n11), a));
+  TEST_ASSERT_TRUE(a.will_nostr);
+  TEST_ASSERT_FALSE(a.will_html);
+  const char* br = "GET / HTTP/1.1\r\nHost: x\r\naccept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8\r\n\r\n";
+  TEST_ASSERT_TRUE(ws::anfrage_lesen(br, strlen(br), a));
+  TEST_ASSERT_FALSE(a.will_nostr);
+  TEST_ASSERT_TRUE(a.will_html);
   // Upgrade ohne Version 13 -> kein Upgrade
   const char* v = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: abc\r\n\r\n";
   TEST_ASSERT_TRUE(ws::anfrage_lesen(v, strlen(v), a));

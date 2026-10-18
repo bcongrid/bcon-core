@@ -48,6 +48,9 @@ struct Anfrage {
   char host[64] = "";
   char origin[96] = "";
   bool upgrade = false;
+  // Accept-Kopf (nur was Server unterscheiden): NIP-11 verlangt application/nostr+json, Browser schicken text/html
+  bool will_nostr = false;
+  bool will_html = false;
   // vom Server gesetzt (nicht aus dem Kopf): Gegenstelle im Heimnetz, Verbindung ueber TLS
   bool lokal = false;
   bool sicher = false;

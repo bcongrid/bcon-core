@@ -141,6 +141,12 @@ bool enthaelt_wort(const char* v, size_t vn, const char* wort) {  // Kommaliste,
   }
   return false;
 }
+bool enthaelt_text(const char* v, size_t vn, const char* t) {  // Teilzeichenkette, ohne Gross/Klein
+  size_t tn = strlen(t);
+  for (size_t i = 0; i + tn <= vn; ++i)
+    if (gleich_ohne_gross(v + i, tn, t)) return true;
+  return false;
+}
 void kopieren(char* ziel, size_t cap, const char* v, size_t vn) {
   size_t k = vn < cap - 1 ? vn : cap - 1;
   memcpy(ziel, v, k);
@@ -185,6 +191,10 @@ bool anfrage_lesen(const char* p, size_t n, Anfrage& a) {
     else if (gleich_ohne_gross(name, nn, "sec-websocket-key")) kopieren(a.key, sizeof a.key, v, vn);
     else if (gleich_ohne_gross(name, nn, "host")) kopieren(a.host, sizeof a.host, v, vn);
     else if (gleich_ohne_gross(name, nn, "origin")) kopieren(a.origin, sizeof a.origin, v, vn);
+    else if (gleich_ohne_gross(name, nn, "accept")) {
+      a.will_nostr = enthaelt_text(v, vn, "application/nostr+json");
+      a.will_html = enthaelt_text(v, vn, "text/html");
+    }
   }
   a.upgrade = up && conn && ver && a.key[0] && !strcmp(a.methode, "GET");
   return true;
