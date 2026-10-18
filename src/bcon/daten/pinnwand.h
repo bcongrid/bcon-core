@@ -18,7 +18,7 @@
 //   bF: ursprung 6 | nr u32 (Bezug: Eintrag) | art u8 | von 6 | von_nr u32 | geheimnis 8               32 B
 //       [ | bezug_id 32 ]  Nostr-Event-ID des Eintrags (fuer ["e",..], NIP-09), dann 64 B
 //   bC: ursprung 6 | nr u32 | plz u32 (0 = keine) | status u8 | name: u8 Laenge (<= 32) + Bytes
-//   bH/bS: absender 6 | n u8 | n x (ursprung 6 | nr u32)                                     max. 10 + 20*10
+//   bH/bS: Version 2, siehe abgleich.h
 //   bQ: pubkey 32 | nr u32 | art u8 ('P' Eintrag, 'C' Check-in, 'F' Folge) | created_at u32 | ablauf u32 | sig 64  112 B
 // Felder:
 //   ursprung   erste 6 B des x-only-Schluessels des erzeugenden Geraets (Box, Funknoten, Telefonzelle), NICHT die
@@ -47,6 +47,7 @@ namespace bcon {
 namespace pinnwand {
 
 constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion2 = 2;   // bH/bS (abgleich.h)
 constexpr size_t kRahmenMax = 250;  // ESP-NOW v1
 constexpr size_t kNameMax = 32;
 constexpr size_t kKopfEintrag = 32;  // ohne Name
@@ -152,10 +153,7 @@ struct Uhr {
   bool setzen(const uint8_t u[6], uint32_t nr);
   uint32_t wert(const uint8_t u[6]) const;  // 0 = unbekannt
 };
-// Version 1 (bis zur Umstellung auf abgleich.h): ganze Uhr in einem Rahmen, hoechstens 20 Eintraege.
-// art: kHalloR oder kAnfrageR
-size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap);
-bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6], Uhr& uhr);
+// bH/bS: nur noch Version 2 (abgleich.h); Version 1 entfaellt (keine Rueckwaertskompatibilitaet, Nutzerin 18.10.).
 
 // Nachliefern: Antwort auf Hallo/Anfrage. Das Projekt liefert die Eintraege aus seiner Ablage (neueste zuerst,
 // Nummern der Ablage von hoechste() abwaerts bis niedrigste()); gesendet wird, was die Gegenstelle laut ihrer Uhr
@@ -187,6 +185,11 @@ class Nachliefern {
   // Unterdrueckung: jeden empfangenen Eintrag melden. Was nach dem Start eines Auftrags schon ein anderer
   // gesendet hat, liefert dieser Auftrag nicht noch einmal (Ring der letzten 32 gehoerten Kennungen).
   void gehoert(const uint8_t ursprung[6], uint32_t nr, uint32_t jetzt);
+  // Unterdrueckung an/aus (LoRa-DMs: aus, dort hoert kein Dritter mit)
+  void unterdruecken(bool an) { unterdruecken_ = an; }
+  // Budget: hoechstens so viele Rahmen je Minute ueber alle Auftraege (0 = ohne); darueber wird pausiert
+  void budget(int rahmen_je_min) { budget_ = rahmen_je_min; }
+  uint32_t gebremst() const { return gebremst_; }
 
  private:
   struct Auftrag {
@@ -206,7 +209,10 @@ class Nachliefern {
     uint32_t key, t;
   } gehoert_[32] = {};
   uint8_t gehoert_n_ = 0;
-  uint32_t verworfen_ = 0, gesendet_ = 0, ausgelassen_ = 0;
+  uint32_t verworfen_ = 0, gesendet_ = 0, ausgelassen_ = 0, gebremst_ = 0;
+  bool unterdruecken_ = true;
+  int budget_ = 0, im_fenster_ = 0;
+  uint32_t fenster_start_ = 0;
 };
 
 // ── Kennung ─────────────────────────────────────────────────

@@ -209,38 +209,23 @@ static void test_checkin() {
   TEST_ASSERT_FALSE(checkin_lesen(r, n, d));
 }
 
-static void test_uhr_hallo() {
+static void test_uhr() {
   Uhr u;
   TEST_ASSERT_TRUE(u.setzen(kA, 5));
   TEST_ASSERT_TRUE(u.setzen(kA, 3));  // kleiner: bleibt 5
   TEST_ASSERT_EQUAL(5, u.wert(kA));
   TEST_ASSERT_EQUAL(0, u.wert(kB));
-  TEST_ASSERT_TRUE(u.setzen(kB, 12));
-  uint8_t r[kRahmenMax];
-  size_t n = hallo_kodieren(kAnfrageR, kC, u, r, sizeof r);
-  TEST_ASSERT_EQUAL(30, n);
-  RahmenTyp art;
-  uint8_t abs[6];
-  Uhr d;
-  TEST_ASSERT_TRUE(hallo_lesen(r, n, &art, abs, d));
-  TEST_ASSERT_EQUAL(kAnfrageR, art);
-  TEST_ASSERT_EQUAL_MEMORY(kC, abs, 6);
-  TEST_ASSERT_EQUAL(12, d.wert(kB));
-  TEST_ASSERT_FALSE(hallo_lesen(r, n - 1, &art, abs, d));
-  TEST_ASSERT_EQUAL(0, hallo_kodieren(kEintragR, kC, u, r, sizeof r));
-  // Version 1: hoechstens 20 Eintraege je Rahmen (210 B); die Uhr selbst fasst 64 (Teile: abgleich.h)
   Uhr voll;
   for (int i = 0; i < Uhr::kMax; i++) {
     uint8_t m[6] = {1, 2, 3, 4, 5, (uint8_t)i};
     TEST_ASSERT_TRUE(voll.setzen(m, (uint32_t)i + 1));
   }
   TEST_ASSERT_FALSE(voll.setzen(kA, 1));
-  TEST_ASSERT_EQUAL(0, hallo_kodieren(kHalloR, kC, voll, r, sizeof r));   // 64 > 20: nicht in Version 1
-  voll.n = 20;
-  n = hallo_kodieren(kHalloR, kC, voll, r, sizeof r);
-  TEST_ASSERT_EQUAL(210, n);
-  TEST_ASSERT_TRUE(hallo_lesen(r, n, &art, abs, d));
-  TEST_ASSERT_EQUAL(20, d.n);
+  // bH/bS Version 1 gibt es nicht mehr
+  const uint8_t alt[10] = {'b', 'H', 1, 1, 2, 3, 4, 5, 6, 0};
+  TEST_ASSERT_EQUAL(kKeinRahmen, rahmen_typ(alt, sizeof alt));
+  const uint8_t neu[3] = {'b', 'H', 2};
+  TEST_ASSERT_EQUAL(kHalloR, rahmen_typ(neu, sizeof neu));
 }
 
 // Ablage fuer den Nachliefern-Test: Nummer i (1..n) = Eintrag
@@ -521,7 +506,7 @@ int main() {
   RUN_TEST(test_eintrag_kaputt);
   RUN_TEST(test_folge);
   RUN_TEST(test_checkin);
-  RUN_TEST(test_uhr_hallo);
+  RUN_TEST(test_uhr);
   RUN_TEST(test_nachliefern);
   RUN_TEST(test_mac);
   RUN_TEST(test_vektor);

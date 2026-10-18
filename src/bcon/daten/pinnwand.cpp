@@ -117,7 +117,9 @@ const char* als_typ(uint8_t absicht_code, uint8_t sach) {
 }
 
 RahmenTyp rahmen_typ(const uint8_t* p, size_t n) {
-  if (n < 3 || p[0] != 'b' || p[2] != kVersion) return kKeinRahmen;
+  if (n < 3 || p[0] != 'b') return kKeinRahmen;
+  if (p[1] == 'H' || p[1] == 'S') return p[2] == kVersion2 ? (p[1] == 'H' ? kHalloR : kAnfrageR) : kKeinRahmen;
+  if (p[2] != kVersion) return kKeinRahmen;
   switch (p[1]) {
     case 'P': return kEintragR;
     case 'F': return kFolgeR;
@@ -275,34 +277,6 @@ uint32_t Uhr::wert(const uint8_t u[6]) const {
   return 0;
 }
 
-size_t hallo_kodieren(RahmenTyp art, const uint8_t absender[6], const Uhr& uhr, uint8_t* out, size_t cap) {
-  if (art != kHalloR && art != kAnfrageR) return 0;
-  size_t len = 10 + (size_t)uhr.n * 10;
-  if (uhr.n > 20 || cap < len) return 0;
-  out[0] = 'b';
-  out[1] = (uint8_t)art;
-  out[2] = kVersion;
-  memcpy(out + 3, absender, 6);
-  out[9] = uhr.n;
-  for (int i = 0; i < uhr.n; i++) {
-    memcpy(out + 10 + i * 10, uhr.e[i].u, 6);
-    put32(out + 16 + i * 10, uhr.e[i].nr);
-  }
-  return len;
-}
-
-bool hallo_lesen(const uint8_t* p, size_t n, RahmenTyp* art, uint8_t absender[6], Uhr& uhr) {
-  RahmenTyp t = rahmen_typ(p, n);
-  if ((t != kHalloR && t != kAnfrageR) || n < 10) return false;
-  uint8_t k = p[9];
-  if (k > 20 || n != 10 + (size_t)k * 10) return false;
-  *art = t;
-  memcpy(absender, p + 3, 6);
-  uhr.n = 0;
-  for (int i = 0; i < k; i++) uhr.setzen(p + 10 + i * 10, get32(p + 16 + i * 10));
-  return true;
-}
-
 // ── Nachliefern ─────────────────────────────────────────────
 bool Nachliefern::auftrag(const uint8_t ziel[6], const Uhr& uhr, int max_rahmen, uint32_t jetzt, uint32_t start_in_ms,
                           uint16_t abstand_ms, RahmenTyp art) {
@@ -352,8 +326,17 @@ bool Nachliefern::aktiv() const {
 void Nachliefern::loop(uint32_t jetzt) {
   static char text[kRahmenMax];
   static uint8_t rahmen[kRahmenMax];
+  if (budget_ && (int32_t)(jetzt - fenster_start_) >= 60000) {
+    fenster_start_ = jetzt;
+    im_fenster_ = 0;
+  }
   for (Auftrag& a : a_) {
     if (!a.belegt || (int32_t)(jetzt - a.naechst) < 0) continue;
+    if (budget_ && im_fenster_ >= budget_) {   // Budget der Minute aufgebraucht: spaeter weiter
+      gebremst_++;
+      a.naechst = fenster_start_ + 60000;
+      continue;
+    }
     bool einer = false;
     while (a.cur >= a.low && a.cur > 0 && a.sent < a.max && !einer) {
       Eintrag e;
@@ -361,7 +344,7 @@ void Nachliefern::loop(uint32_t jetzt) {
       if (!q_.lesen(num, e, text, sizeof text, q_.ctx)) continue;
       if (!memcmp(e.ursprung, a.ziel, 6)) continue;      // eigene kennt die Gegenstelle
       if (e.nr <= a.uhr.wert(e.ursprung)) continue;      // hat sie schon
-      if (schon_gehoert(kennung_key(e.ursprung, e.nr), a.start)) {   // ein anderer war schneller
+      if (unterdruecken_ && schon_gehoert(kennung_key(e.ursprung, e.nr), a.start)) {   // ein anderer war schneller
         ausgelassen_++;
         continue;
       }
@@ -377,6 +360,7 @@ void Nachliefern::loop(uint32_t jetzt) {
       q_.senden(rahmen, n, q_.ctx);
       a.sent++;
       gesendet_++;
+      im_fenster_++;
       einer = true;
     }
     bool mehr = a.cur >= a.low && a.cur > 0 && a.sent < a.max;
