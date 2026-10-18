@@ -10,7 +10,7 @@ Alle portablen Teile sind am PC getestet (`pio test -e native`, mit AddressSanit
 
 | Baustein | Dateien | Zweck | Test |
 |---|---|---|---|
-| Noise | `bcon/noise.*` | Noise_XK_secp256k1_ChaChaPoly_SHA256 wie Lightning BOLT #8: Strom (Längenkopf, Schlüsselwechsel alle 1000 Nachrichten) und Datagramm-Variante (Zähler, Wiederholungsfenster 64) | `test_noise` 7/7 |
+| Noise | `bcon/noise.*` | (über WebSocket: siehe „Noise über WebSocket“) Noise_XK_secp256k1_ChaChaPoly_SHA256 wie Lightning BOLT #8: Strom (Längenkopf, Schlüsselwechsel alle 1000 Nachrichten) und Datagramm-Variante (Zähler, Wiederholungsfenster 64) | `test_noise` 7/7 |
 | Lochstanzen | `bcon/loch.*` | DISCO-Art: PING/PONG/RUF, versiegelt mit HKDF-extract("bcon-loch", ECDH); peer-reflexive Kandidaten, Keepalive 25 s; UDP-Echo (Frage 32 B, Antwort 30 B, Port 57001) | `test_loch` 7/7 |
 | Wege | `bcon/weg.*` | ein UDP-Socket für Echo, Lochstanzen und Noise-Datagramme; der kleinere Schlüssel ruft an; Akt 1 nur von beglaubigter Quelle, ≤ 4/s | Gerätetest C3 ↔ PC (Protokoll Dienste und Wege) |
 | Zeitstempel | `bcon/zeit.h` | `stempel(t)`: nie 0 (ersetzt `millis()\|1`) | – |
@@ -32,6 +32,17 @@ Ersetzt die Bibliothek esp32_https_server, die auf dem Funknoten bei abgebrochen
 - mbedTLS-Speicher im PSRAM: eigene `esp_mbedtls_mem_calloc/free` in einer C-Datei (`tls_psram.c` im jeweiligen Projekt).
 - Messwerte S3 (XIAO, 8 MB PSRAM): je Verbindung ≈ 5 KB intern + ≈ 34 KB PSRAM; Relay-S3 9–11 Verbindungen, Funknoten neben Meshtastic 6 (Grenze: lwIP-Sockets 16). C3: nicht tragbar (1 Verbindung, die zweite → Absturz).
 - Härtetest (S3): 9–11 Verbindungen, 50× hart auf/zu, Langsam-Angriff, Müll statt TLS/HTTP, zu große/unmaskierte Rahmen – kein Neustart, Speicher wieder auf Ausgangswert.
+
+## Noise über WebSocket (Pfad `/b`, Bauplan Relay P9)
+Abgestimmt zwischen Box- und Relay-Sitzung am 18.10.2026. Weg für Geräte ohne TLS (C3: Box, Station, Funknoten) zum b:con-Relay; Speicherbedarf wenige KB statt ≈ 40 KB für eine wss-Sitzung.
+- Verbindung: `ws://<relay>/b` (Upgrade wie gewohnt, `bcon/ws`). Darin nur **Binärrahmen**; ein Textrahmen auf `/b` → Close 1003.
+- Handschlag: Noise_XK wie BOLT #8 (`bcon/noise`, Strom-Variante). Akt 1 (50 B), Akt 2 (50 B) und Akt 3 (66 B) je in einem eigenen Binärrahmen. Bleibt ein Akt aus, schließt das Relay nach 10 s (wie die Handschlag-Frist im wss-Server).
+- Danach trägt jeder Binärrahmen genau eine Noise-Nachricht (verschlüsselter Längenkopf 18 B + Inhalt + 16 B Tag). Der Inhalt ist eine Nostr-Nachricht als JSON (`EVENT`, `REQ`, `CLOSE`, `EOSE`, `OK`, `NOTICE`), unverändert wie auf `/`.
+- Relay-Schlüssel: Der statische Noise-Schlüssel des Relays stammt aus demselben Geheimnis wie sein Nostr-Schlüssel (`relay/sk` im KV). Im Adress-Event bzw. bei der Einrichtung steht der **volle komprimierte Schlüssel (33 B)**, nicht nur x-only – sonst fehlt dem Client das Paritätsbyte für XK.
+- Zugang: Die Whitelist am Relay speichert x-only (32 B). Nach Akt 3 vergleicht das Relay `rs[1..33]` (Paritätsbyte ignoriert) mit den Einträgen. Geräte nutzen also für Noise dasselbe Geheimnis wie für Nostr; ein eigener Noise-Schlüssel muss getrennt eingetragen werden. Nicht eingetragen → Close 1008. Auch **Lesen** über `/b` nur für eingetragene Schlüssel; offenes Lesen bleibt auf `/` (ws/wss).
+- Größen: Das Relay sendet REQ-Antworten bis 3 800 B Event-JSON plus `["EVENT","<sid>",…]` (bis ≈ 3,9 KB). Clients legen den Empfang auf **mindestens 4 200 B Klartext** aus (4 096 ist zu knapp); senden dürfen sie bis 8 192 B.
+- Keepalive: WebSocket-Ping/Pong bleiben unverschlüsselt auf WS-Ebene (kein Inhalt).
+- Gegenstellen: Relay-S3 (dritte Server-Hülle neben ws/wss, `wss_server` mit Pfad-Hinweis in `offen()`), Node-Relay am PC zum Testen. Client in bcon-core: noch zu bauen (Box zuerst).
 
 ## Web-Oberfläche (`bcon/webui`)
 - Seite `web/webui.html` (b:con-Design, hell/dunkel, gzip ≈ 3,5 KB) → `python tools/webui_einbetten.py` → `src/bcon/webui_seite.h` (eingecheckt). Ausliefern mit `Content-Encoding: gzip`.
