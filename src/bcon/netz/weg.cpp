@@ -7,8 +7,8 @@
 #include <lwip/sockets.h>
 #include <string.h>
 
-#include "chachapoly.h"
-#include "schnorr.h"
+#include "../krypto/chachapoly.h"
+#include "../krypto/schnorr.h"
 
 namespace bcon {
 namespace weg {

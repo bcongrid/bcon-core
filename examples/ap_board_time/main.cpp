@@ -8,12 +8,12 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-#include <bcon/ap.h>
-#include <bcon/board.h>
-#include <bcon/espnow.h>
-#include <bcon/systime.h>
-#include <bcon/tls_mem.h>
-#include <bcon/wifi_util.h>
+#include <bcon/wlan/ap.h>
+#include <bcon/system/board.h>
+#include <bcon/funk/espnow.h>
+#include <bcon/system/systime.h>
+#include <bcon/netz/tls_mem.h>
+#include <bcon/wlan/wifi_util.h>
 
 #ifndef STA_SSID
 #define STA_SSID ""  // z. B. -DSTA_SSID=\"bcon-tower\" -DSTA_PASS=\"...\"

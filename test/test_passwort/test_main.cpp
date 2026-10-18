@@ -3,7 +3,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/passwort.h>
+#include <bcon/krypto/passwort.h>
 
 using namespace bcon;
 

@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <vector>
 
-#include <bcon/flood.h>
+#include <bcon/funk/flood.h>
 
 using namespace bcon;
 

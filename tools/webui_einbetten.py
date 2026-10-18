@@ -1,4 +1,4 @@
-# Packt web/webui.html per gzip nach src/bcon/webui_seite.h (Seite der Geraete-Web-Oberflaeche, bcon/webui).
+# Packt web/webui.html per gzip nach src/bcon/bedienung/webui_seite.h (Seite der Geraete-Web-Oberflaeche, bcon/webui).
 # Von Hand aufrufen, wenn sich die Seite aendert:  python tools/webui_einbetten.py
 # Die erzeugte Datei wird eingecheckt, damit einbindende Projekte nichts ausfuehren muessen.
 import gzip
@@ -6,7 +6,7 @@ import os
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src = os.path.join(root, "web", "webui.html")
-dst = os.path.join(root, "src", "bcon", "webui_seite.h")
+dst = os.path.join(root, "src", "bcon", "bedienung", "webui_seite.h")
 
 raw = open(src, "rb").read()
 data = gzip.compress(raw, compresslevel=9, mtime=0)

@@ -9,7 +9,7 @@
 #include <map>
 #include <vector>
 
-#include <bcon/loch.h>
+#include <bcon/netz/loch.h>
 
 using namespace bcon;
 using loch::Ort;
@@ -184,7 +184,7 @@ static void aufbauen(Netz& netz, Seite& a, Seite& b, Nat* na, Nat* nb) {
   TEST_ASSERT_TRUE(b.w.beginnen(b.priv, a.pub, rb));
 }
 
-#include <bcon/schnorr.h>
+#include <bcon/krypto/schnorr.h>
 bool pub(const uint8_t* sk, uint8_t* pk) { return bcon::pubkey33(sk, pk); }
 
 // Beide schicken einander ueber das Relay einen RUF mit ihren Kandidaten (LAN + oeffentlich, wie ihn das

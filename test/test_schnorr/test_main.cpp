@@ -3,7 +3,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/schnorr.h>
+#include <bcon/krypto/schnorr.h>
 
 void setUp() {}
 void tearDown() {}

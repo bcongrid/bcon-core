@@ -2,10 +2,10 @@
 
 #include <string.h>
 
-#include "base64.h"
-#include "chachapoly.h"
-#include "hmac.h"
-#include "schnorr.h"
+#include "../daten/base64.h"
+#include "../krypto/chachapoly.h"
+#include "../krypto/hmac.h"
+#include "../krypto/schnorr.h"
 
 namespace bcon {
 namespace nip44 {

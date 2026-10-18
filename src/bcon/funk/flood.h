@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "store.h"  // FpTable
+#include "../daten/store.h"  // FpTable
 
 namespace bcon {
 

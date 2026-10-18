@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/noise.h>
+#include <bcon/krypto/noise.h>
 
 using namespace bcon;
 

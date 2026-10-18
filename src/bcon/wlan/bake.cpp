@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "region.h"
+#include "../nostr/region.h"
 
 namespace bcon {
 namespace bake {

@@ -2,7 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/fremdbremse.h>
+#include <bcon/netz/fremdbremse.h>
 
 using namespace bcon;
 

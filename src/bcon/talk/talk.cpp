@@ -4,11 +4,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "base64.h"
-#include "json_lite.h"
-#include "nip44.h"
-#include "region.h"
-#include "schnorr.h"
+#include "../daten/base64.h"
+#include "../daten/json_lite.h"
+#include "../nostr/nip44.h"
+#include "../nostr/region.h"
+#include "../krypto/schnorr.h"
 
 namespace bcon {
 namespace talk {

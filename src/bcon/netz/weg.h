@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 #include "loch.h"
-#include "noise.h"
+#include "../krypto/noise.h"
 
 namespace bcon {
 namespace weg {

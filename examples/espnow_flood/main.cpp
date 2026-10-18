@@ -9,12 +9,12 @@
 #include <esp_mac.h>
 #include <string.h>
 
-#include <bcon/ap.h>
-#include <bcon/espnow.h>
-#include <bcon/flood.h>
-#include <bcon/heapwatch.h>
-#include <bcon/tls_mem.h>
-#include <bcon/wifi_util.h>
+#include <bcon/wlan/ap.h>
+#include <bcon/funk/espnow.h>
+#include <bcon/funk/flood.h>
+#include <bcon/system/heapwatch.h>
+#include <bcon/netz/tls_mem.h>
+#include <bcon/wlan/wifi_util.h>
 
 namespace {
 bcon::Flood g_flood;

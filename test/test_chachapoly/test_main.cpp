@@ -5,8 +5,8 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/chachapoly.h>
-#include <bcon/hmac.h>
+#include <bcon/krypto/chachapoly.h>
+#include <bcon/krypto/hmac.h>
 
 using namespace bcon;
 

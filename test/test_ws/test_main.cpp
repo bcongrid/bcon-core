@@ -4,7 +4,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/ws.h>
+#include <bcon/netz/ws.h>
 
 using namespace bcon;
 

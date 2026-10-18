@@ -2,7 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/bake.h>
+#include <bcon/wlan/bake.h>
 
 using namespace bcon::bake;
 

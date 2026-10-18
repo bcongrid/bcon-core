@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <vector>
 
-#include <bcon/nostr_kompakt.h>
-#include <bcon/schnorr.h>
-#include <bcon/talk.h>
+#include <bcon/nostr/nostr_kompakt.h>
+#include <bcon/krypto/schnorr.h>
+#include <bcon/talk/talk.h>
 
 using namespace bcon;
 using namespace bcon::talk;

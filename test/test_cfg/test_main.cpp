@@ -3,7 +3,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/cfg.h>
+#include <bcon/daten/cfg.h>
 
 #include "vector.h"
 

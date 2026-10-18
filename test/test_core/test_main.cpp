@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-#include <bcon/json_lite.h>
-#include <bcon/store.h>
+#include <bcon/daten/json_lite.h>
+#include <bcon/daten/store.h>
 
 using namespace bcon;
 

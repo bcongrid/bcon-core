@@ -2,7 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/dm_befehl.h>
+#include <bcon/bedienung/dm_befehl.h>
 
 using namespace bcon::dm;
 

@@ -20,7 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "passwort.h"
+#include "../krypto/passwort.h"
 
 namespace bcon {
 namespace webui {

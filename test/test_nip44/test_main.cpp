@@ -6,11 +6,11 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/base64.h>
-#include <bcon/chachapoly.h>
-#include <bcon/hmac.h>
-#include <bcon/nip44.h>
-#include <bcon/schnorr.h>
+#include <bcon/daten/base64.h>
+#include <bcon/krypto/chachapoly.h>
+#include <bcon/krypto/hmac.h>
+#include <bcon/nostr/nip44.h>
+#include <bcon/krypto/schnorr.h>
 
 using namespace bcon;
 

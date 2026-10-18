@@ -8,11 +8,21 @@ Entstanden im Umbau bcon-mbs 0.6 (Konzept `docs/umbau/KONZEPT_bcon-core_2026-10-
 - nur Arduino/ESP-IDF, mbedTLS und FlashDB;
 - Tests am PC: `pio test -e native` im Repo-Wurzelverzeichnis (in WSL).
 
-| Modul | Header | Zweck | Doku |
+**Ordner (seit 18.10.2026):** Die Module liegen nach Bereichen in `src/bcon/<ordner>/`. Neu einbinden als `bcon/<ordner>/<modul>.h`. Die alten Pfade `bcon/<modul>.h` gibt es übergangsweise als Weiterleitungs-Header (veraltet, fallen später weg). Fachordner hängen nur von den Grundbausteinen ab (krypto, daten, system, nostr), nicht voneinander. Stand 18.10.: bedienung, funk, netz → daten/krypto; talk → daten/krypto/nostr; wlan → nostr/system (bake nutzt region).
+
+| Ordner | Module | Zweck | Doku |
 |---|---|---|---|
-| store | `bcon/store.h` | `TopicLog` (Zeitreihe mit Nummern), `Kv` (Schlüssel/Wert), `FpTable` (Fingerabdrücke im RAM); FlashDB mit FAL-Port für ESP32/C3/S3 | [doc/store.md](doc/store.md) |
-| json | `bcon/json_lite.h` | JSON-Überflieger ohne Heap (Ausschnitte statt Baum) | [doc/json.md](doc/json.md) |
-| Sicherer Zugang | `bcon/noise.h`, `loch.h`, `weg.h`, `ws.h`, `wss_server.h`, `webui.h`, `passwort.h`, `netz.h`, `acme.h` | Noise (BOLT 8), Lochstanzen, Wege, eigener wss-Server, Web-Oberfläche, IP-Zertifikat (ACME) | [doc/sicherer_zugang.md](doc/sicherer_zugang.md) |
+| `krypto/` | schnorr, sha256, hmac, chachapoly, noise, passwort | BIP-340/ECDH (libsecp256k1), Hashes, HKDF, ChaCha20-Poly1305, Noise (BOLT 8), Passwort-Hash | [doc/sicherer_zugang.md](doc/sicherer_zugang.md) |
+| `nostr/` | nostr_event, nostr_kompakt, nip44, region | Events bauen/signieren, Kompaktform für ESP-NOW, NIP-44, PLZ-Labels | |
+| `netz/` | netz, loch, weg, ws, wss_server, tls_mem, acme, fremdbremse | Adressen, Lochstanzen, direkte Wege, WebSocket, wss-Server, IP-Zertifikat, Bremse für Fremde | [doc/sicherer_zugang.md](doc/sicherer_zugang.md) |
+| `wlan/` | wifi_sta, wifi_util, ap, captive, improv, bake | WLAN-Client/Hotspot, Captive-Portal, Improv, Statusbake im Beacon | |
+| `funk/` | espnow, flood, kanaele | ESP-NOW-Funkschicht, gesteuertes Fluten, Kanalplan | |
+| `talk/` | talk | Sprechfunk-Rahmen (Codec2, PTT, Prio, Gruppen) | |
+| `daten/` | store, cfg, json_lite, base64 | FlashDB-Ablage (TopicLog, Kv, FpTable), Einstellungsblock, JSON, Base64 | [doc/store.md](doc/store.md), [doc/json.md](doc/json.md) |
+| `system/` | board, heapwatch, systime, zeit | Board-Betrieb, Heap-Wächter, Systemzeit, Zeitstempel | |
+| `bedienung/` | dm_befehl, webui (+ webui_seite) | DM-Befehle, Web-Oberfläche/Fernkonsole | |
+
+Tests am PC ohne WSL: `tools\msvc_test.bat <test> <quellen…>` (MSVC + AddressSanitizer).
 
 **Einbinden in ein Projekt:**
 1. `lib_deps = bcon_core=symlink://../bcon-core` (lokal nebeneinander) bzw. später per Git-Tag.

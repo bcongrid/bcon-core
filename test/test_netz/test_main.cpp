@@ -3,7 +3,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/netz.h>
+#include <bcon/netz/netz.h>
 
 using namespace bcon;
 

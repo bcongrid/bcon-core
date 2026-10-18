@@ -2,7 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/captive.h>
+#include <bcon/wlan/captive.h>
 
 using namespace bcon::captive;
 

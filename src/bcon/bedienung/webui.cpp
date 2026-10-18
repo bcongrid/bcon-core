@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "chachapoly.h"  // nullen
-#include "json_lite.h"
+#include "../krypto/chachapoly.h"  // nullen
+#include "../daten/json_lite.h"
 
 namespace bcon {
 namespace webui {

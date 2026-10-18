@@ -4,8 +4,8 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/acme.h>
-#include <bcon/sha256.h>
+#include <bcon/netz/acme.h>
+#include <bcon/krypto/sha256.h>
 
 using namespace bcon;
 

@@ -3,9 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <bcon/nostr_event.h>
-#include <bcon/nostr_kompakt.h>
-#include <bcon/schnorr.h>
+#include <bcon/nostr/nostr_event.h>
+#include <bcon/nostr/nostr_kompakt.h>
+#include <bcon/krypto/schnorr.h>
 #include <unity.h>
 
 void setUp() {}

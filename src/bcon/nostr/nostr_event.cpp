@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "schnorr.h"
-#include "sha256.h"
+#include "../krypto/schnorr.h"
+#include "../krypto/sha256.h"
 
 namespace bcon {
 

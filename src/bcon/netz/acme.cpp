@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "json_lite.h"
-#include "sha256.h"
+#include "../daten/json_lite.h"
+#include "../krypto/sha256.h"
 
 namespace bcon {
 namespace acme {

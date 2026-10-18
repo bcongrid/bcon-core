@@ -41,7 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sha256.h"
+#include "../krypto/sha256.h"
 
 namespace bcon {
 namespace talk {

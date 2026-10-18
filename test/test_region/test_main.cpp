@@ -2,7 +2,7 @@
 #include <string.h>
 #include <unity.h>
 
-#include <bcon/region.h>
+#include <bcon/nostr/region.h>
 
 using namespace bcon::region;
 

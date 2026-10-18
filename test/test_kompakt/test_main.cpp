@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-#include <bcon/nostr_kompakt.h>
-#include <bcon/schnorr.h>
-#include <bcon/sha256.h>
+#include <bcon/nostr/nostr_kompakt.h>
+#include <bcon/krypto/schnorr.h>
+#include <bcon/krypto/sha256.h>
 #include <unity.h>
 
 void setUp() {}
