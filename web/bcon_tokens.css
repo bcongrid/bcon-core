@@ -1,0 +1,41 @@
+/* ============================================================================
+   b:con-Design-Tokens – EINE Quelle für alle Oberflächen (Box, Funkbrücke, Relay, talk, Geräteseite,
+   Tower, App). Umgezogen aus bcon-tower/esp/style.css (19.10.2026, Blatt „Aussehen“ §3.3,
+   Nutzerin: Umzug vorgezogen). Design-DNA: Georgia-Serif, warmes Creme, Rot-Akzent #c44.
+   Hell/Dunkel = reine Token-Umschaltung. Nur Tokens hier; Bausteine (Kopf, Kachel, Knopf, Hinweis)
+   folgen mit Schritt „ein Gesicht“.
+   Erzeugen und Prüfen: tools/gen_tokens.py (C-Kopf src/bcon/bedienung/tokens.h, --verify gegen
+   eine Oberfläche). Werte nur hier ändern.
+   ============================================================================ */
+:root{
+  /* Flächen / Text */
+  --bg:#faf9f6;            /* Seite — warmes Creme */
+  --surface:#f5f5f0;       /* Fläche / Karte (früher --c1) */
+  --surface-2:#f9f9f6;     /* hellere Fläche (früher --c2) */
+  --field:#fff;            /* Eingabefelder */
+  --text:#222;             /* Haupttext */
+  --text-dim:#555;         /* gedämpft (früher --ctext) */
+  --text-muted:#888;       /* Zeitstempel / Sub */
+  --link:#222;             /* Links = Textfarbe (Box-Linie) */
+  /* Linien */
+  --line:#ddd;             /* Standard-Rahmen */
+  --line-soft:#eee;        /* weiche Trennlinie */
+  --line-head:#ccc;        /* Kopf-Unterstrich */
+  /* Akzent / Status */
+  --accent:#c44;           /* freundliches Rot — Überschriften/Akzent */
+  --ok:#4a4;               /* grün  — alles ruhig */
+  --warn:#e0a030;          /* gelb  — Warnung */
+  --danger:#c44;           /* rot   — Gefahr */
+  /* Form */
+  --radius:4px;
+  --radius-lg:8px;
+  --font:Georgia,serif;
+  /* Kompat-Aliase für bestehendes Box-/esp-CSS (var(--c1/--c2/--ctext) bleibt gültig) */
+  --c1:var(--surface); --c2:var(--surface-2); --ctext:var(--text-dim);
+}
+html[data-theme=dark]{
+  --bg:#181818; --surface:#242424; --surface-2:#1e1e1e; --field:#2a2a2a;
+  --text:#ddd; --text-dim:#bbb; --text-muted:#999; --link:#9bf;
+  --line:#444; --line-soft:#333; --line-head:#444;
+  --accent:#f77; --ok:#6c6; --warn:#e0b050; --danger:#f77;
+}
