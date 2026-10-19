@@ -91,5 +91,20 @@ bool antwort_lesen(char* puf, size_t n, Antwort& a);
 // Let's-Encrypt-Grenzen (5 fehlgeschlagene Pruefungen je Stunde, 5 Zertifikate je Satz und Woche).
 uint32_t wartezeit_s(uint32_t fehlschlaege);
 
+// Regeln des Geraeteteils (acme_client), 19.10.2026 hierher gezogen, damit sie nativ testbar sind.
+constexpr int64_t kErneuernS = 3 * 86400;   // weniger als 3 Tage uebrig -> neu bestellen
+constexpr int64_t kLaufzeitS = 160 * 3600;  // Profil shortlived
+constexpr int kLogN = 4;                    // gemerkte produktive Ausstellungen (Grenze 5 gleiche je Woche)
+
+// Neu bestellen? Kein passendes Zertifikat, oder weniger als 3 Tage uebrig (jetzt 0 = Uhr unbekannt: nur ohne Zert).
+bool faellig(bool vorhanden, int64_t bis, int64_t jetzt);
+
+// Vorzeitig erneuern (Knopf): nur wenn das Zertifikat aelter als 24 h ist und (produktiv) in den letzten 7 Tagen
+// weniger als kLogN geholt wurden. in_woche (optional): Zahl der produktiven Ausstellungen der letzten 7 Tage.
+enum class Erneuern : uint8_t { Ja, KeinZert, UhrUnbekannt, ZuJung, Grenze };
+Erneuern erneuern_pruefen(int64_t bis, int64_t jetzt, bool prod, const uint32_t log[kLogN], int* in_woche = nullptr);
+void log_eintragen(uint32_t log[kLogN], int64_t jetzt);  // neueste vorn, aelteste faellt heraus
+int log_woche(const uint32_t log[kLogN], int64_t jetzt);
+
 }  // namespace acme
 }  // namespace bcon

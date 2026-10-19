@@ -324,5 +324,32 @@ uint32_t wartezeit_s(uint32_t f) {
   return (h > 24 ? 24 : h) * 3600;
 }
 
+bool faellig(bool vorhanden, int64_t bis, int64_t jetzt) {
+  return !vorhanden || (jetzt && bis - jetzt < kErneuernS);
+}
+
+void log_eintragen(uint32_t log[kLogN], int64_t jetzt) {
+  if (jetzt <= 0) return;
+  for (int i = kLogN - 1; i > 0; --i) log[i] = log[i - 1];
+  log[0] = static_cast<uint32_t>(jetzt);
+}
+
+int log_woche(const uint32_t log[kLogN], int64_t jetzt) {
+  int n = 0;
+  for (int i = 0; i < kLogN; ++i)
+    if (log[i] && jetzt - static_cast<int64_t>(log[i]) < 7 * 86400) ++n;
+  return n;
+}
+
+Erneuern erneuern_pruefen(int64_t bis, int64_t jetzt, bool prod, const uint32_t log[kLogN], int* in_woche) {
+  int n = prod && jetzt ? log_woche(log, jetzt) : 0;
+  if (in_woche) *in_woche = n;
+  if (!bis) return Erneuern::KeinZert;
+  if (!jetzt) return Erneuern::UhrUnbekannt;
+  if (bis - jetzt > kLaufzeitS - 86400) return Erneuern::ZuJung;
+  if (n >= kLogN) return Erneuern::Grenze;
+  return Erneuern::Ja;
+}
+
 }  // namespace acme
 }  // namespace bcon

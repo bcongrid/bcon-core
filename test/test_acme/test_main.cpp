@@ -173,6 +173,41 @@ void test_wartezeit() {
   TEST_ASSERT_EQUAL(24 * 3600, acme::wartezeit_s(1000));
 }
 
+// Regeln des Geraeteteils (acme_client): faellig, vorzeitig erneuern, Ausstellungs-Log
+void test_regeln() {
+  const int64_t T = 1792300000;  // beliebiger Zeitpunkt
+  TEST_ASSERT_TRUE(acme::faellig(false, 0, T));                         // kein Zertifikat
+  TEST_ASSERT_TRUE(acme::faellig(false, 0, 0));                         // auch ohne Uhr
+  TEST_ASSERT_FALSE(acme::faellig(true, T + 4 * 86400, T));             // 4 Tage uebrig
+  TEST_ASSERT_TRUE(acme::faellig(true, T + 3 * 86400 - 1, T));          // knapp unter 3 Tagen
+  TEST_ASSERT_FALSE(acme::faellig(true, T + 3600, 0));                  // Uhr unbekannt: nicht bestellen
+  uint32_t log[acme::kLogN] = {};
+  int n = -1;
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(0, T, true, log, &n) == acme::Erneuern::KeinZert);
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + 3600, 0, true, log) == acme::Erneuern::UhrUnbekannt);
+  // frisch (160 h uebrig) und 23 h alt: zu jung; 25 h alt: ja
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + acme::kLaufzeitS, T, true, log) == acme::Erneuern::ZuJung);
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + acme::kLaufzeitS - 23 * 3600, T, true, log) == acme::Erneuern::ZuJung);
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + acme::kLaufzeitS - 25 * 3600, T, true, log, &n) == acme::Erneuern::Ja);
+  TEST_ASSERT_EQUAL(0, n);
+  // Log: neueste vorn, 4 Plaetze, aelteste faellt heraus; Woche zaehlt nur < 7 Tage
+  acme::log_eintragen(log, T - 8 * 86400);
+  acme::log_eintragen(log, T - 3 * 86400);
+  acme::log_eintragen(log, T - 2 * 86400);
+  acme::log_eintragen(log, 0);  // ohne Uhr: nichts
+  TEST_ASSERT_EQUAL_UINT32(T - 2 * 86400, log[0]);
+  TEST_ASSERT_EQUAL_UINT32(T - 8 * 86400, log[2]);
+  TEST_ASSERT_EQUAL(2, acme::log_woche(log, T));
+  acme::log_eintragen(log, T - 86400);
+  acme::log_eintragen(log, T - 3600);
+  TEST_ASSERT_EQUAL_UINT32(T - 3 * 86400, log[3]);  // T-8d herausgefallen
+  TEST_ASSERT_EQUAL(4, acme::log_woche(log, T));
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + 86400, T, true, log, &n) == acme::Erneuern::Grenze);
+  TEST_ASSERT_EQUAL(4, n);
+  TEST_ASSERT_TRUE(acme::erneuern_pruefen(T + 86400, T, false, log, &n) == acme::Erneuern::Ja);  // Staging: keine Grenze
+  TEST_ASSERT_EQUAL(0, n);
+}
+
 void test_san_ip() {
   uint8_t o[20];
   const uint8_t v6[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
@@ -259,6 +294,7 @@ int main() {
   RUN_TEST(test_nutzlasten);
   RUN_TEST(test_antworten);
   RUN_TEST(test_wartezeit);
+  RUN_TEST(test_regeln);
   RUN_TEST(test_san_ip);
   RUN_TEST(test_zeit);
   RUN_TEST(test_antwort_lesen);
