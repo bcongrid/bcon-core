@@ -41,6 +41,13 @@ size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_
 size_t nostr_event_schreiben(const uint8_t pubkey[32], const uint8_t sig[64], const NostrEvent& e, char* out,
                              size_t cap, uint8_t id_out[32] = nullptr);
 
+// NIP-01-ID eines empfangenen Event-Objekts (JSON) nachrechnen, z. B. im Relay: Strings werden unescapt (auch
+// \uXXXX mit Surrogaten) und kanonisch wie bei nostr_id wieder maskiert, die Schluessel-Reihenfolge im Objekt ist egal.
+// Nimmt pubkey (64 hex), created_at, kind, tags (hoechstens 100 Tags zu je hoechstens 16 Strings) und content.
+// tmp: Arbeitspuffer fuer den laengsten unescapten String (z. B. so gross wie das Event).
+// false: Feld fehlt, falscher Typ, zu viele Tags/Werte oder String laenger als tmp. ID und Signatur prueft der Aufrufer.
+bool nostr_id_json(const char* json, size_t n, char* tmp, size_t tmp_cap, uint8_t id[32]);
+
 // String als JSON nach NIP-01 maskiert in Anfuehrungszeichen schreiben ("..."). Liefert die Laenge ohne
 // Nullbyte oder 0, wenn out zu klein ist (out == nullptr: nur Laenge berechnen).
 size_t nostr_text(const char* s, char* out, size_t cap);

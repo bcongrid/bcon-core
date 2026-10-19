@@ -108,11 +108,38 @@ void test_text() {
   TEST_ASSERT_EQUAL(2, bcon::nostr_text("", o, sizeof o));
 }
 
+// nostr_id_json: empfangene Events (nicht-kanonisch maskiert), Referenz tools/nostr_id_json_ref.mjs (Node)
+void test_id_json() {
+  static const char* const kJson[] = {
+      "{\"content\":\"Gr\\u00fc\\u00dfe \\\"Welt\\\"\\n\\t\\ud83d\\ude00 \\\\ Ende\",\"kind\":4434,\"tags\":[[\"t\",\"a\\/b\"],[\"e\",\"abc\"],[\"x\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\"]],\"created_at\":1792355025,\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"id\":\"egal\",\"sig\":\"egal\"}",
+      "{\"id\":\"x\",\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"created_at\":0,\"kind\":1,\"tags\":[],\"content\":\"\",\"sig\":\"y\"}",
+      "{\"id\":\"x\",\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"created_at\":1700000000,\"kind\":30000,\"tags\":[[\"d\",\"\"],[\"n\"]],\"content\":\"äöü €\",\"sig\":\"y\"}",
+  };
+  static const char* const kId[] = {
+      "435adbdd6649cbc4315b9128c5287c5d7be90f5e5de7f02628aa83134ca91a5e",
+      "966b9d0886663b28039287042d031e88de1490314a479d6dd771ed25f75d0286",
+      "42b27daab17f7fc8109ad7173e9a8eba5a45ebed5dc9bf4900b3942e85871981",
+  };
+  char tmp[256], h[65];
+  uint8_t id[32];
+  for (int f = 0; f < 3; ++f) {
+    TEST_ASSERT_TRUE(bcon::nostr_id_json(kJson[f], strlen(kJson[f]), tmp, sizeof tmp, id));
+    hex32(id, h);
+    TEST_ASSERT_EQUAL_STRING(kId[f], h);
+  }
+  TEST_ASSERT_FALSE(bcon::nostr_id_json(kJson[0], strlen(kJson[0]), tmp, 8, id));  // tmp zu klein
+  const char* ohne = "{\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"created_at\":1,\"kind\":1,\"tags\":[]}";
+  TEST_ASSERT_FALSE(bcon::nostr_id_json(ohne, strlen(ohne), tmp, sizeof tmp, id));  // content fehlt
+  const char* zahl = "{\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"created_at\":1,\"kind\":1,\"tags\":[[\"a\",5]],\"content\":\"\"}";
+  TEST_ASSERT_FALSE(bcon::nostr_id_json(zahl, strlen(zahl), tmp, sizeof tmp, id));  // Tag-Wert keine Zeichenkette
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_id_referenz);
   RUN_TEST(test_bauen_kompakt_signatur);
   RUN_TEST(test_grenzen);
   RUN_TEST(test_text);
+  RUN_TEST(test_id_json);
   return UNITY_END();
 }

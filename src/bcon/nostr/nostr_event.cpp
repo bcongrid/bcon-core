@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../daten/json_lite.h"
 #include "../krypto/schnorr.h"
 #include "../krypto/sha256.h"
 
@@ -35,8 +36,8 @@ class Ziel {
     put(t, (size_t)k);
   }
   // NIP-01: nur \" \\ \n \r \t \b \f maskieren, alles andere unveraendert (wie nostr_kompakt)
-  void text(const char* s) {
-    size_t k = strlen(s);
+  void text(const char* s) { text(s, strlen(s)); }
+  void text(const char* s, size_t k) {
     put("\"", 1);
     size_t a = 0;
     for (size_t i = 0; i < k; ++i) {
@@ -109,6 +110,63 @@ void nostr_id(const uint8_t pubkey[32], const NostrEvent& e, uint8_t id[32]) {
   z.text(e.content ? e.content : "");
   z.put("]", 1);
   h.final(id);
+}
+
+namespace {
+int hexwert(char c) {
+  return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+bool json_text_hash(Slice v, Ziel& z, char* tmp, size_t cap) {
+  if (!v.is_string()) return false;
+  int l = json_unescape(v, tmp, cap);
+  if (l < 0) return false;
+  z.text(tmp, static_cast<size_t>(l));
+  return true;
+}
+}  // namespace
+
+bool nostr_id_json(const char* json, size_t n, char* tmp, size_t tmp_cap, uint8_t id[32]) {
+  Slice ev{json, n}, v, tags, content;
+  uint8_t pk[32];
+  uint32_t created = 0, kind = 0;
+  if (!json_get(ev, "pubkey", &v) || v.n != 66 || v.p[0] != '"') return false;
+  for (int i = 0; i < 32; ++i) {
+    int a = hexwert(v.p[1 + 2 * i]), b = hexwert(v.p[2 + 2 * i]);
+    if (a < 0 || b < 0) return false;
+    pk[i] = static_cast<uint8_t>(a << 4 | b);
+  }
+  if (!json_get(ev, "created_at", &v) || !json_u32(v, &created)) return false;
+  if (!json_get(ev, "kind", &v) || !json_u32(v, &kind)) return false;
+  if (!json_get(ev, "tags", &tags) || !tags.n || tags.p[0] != '[') return false;
+  if (!json_get(ev, "content", &content) || !content.is_string()) return false;
+  Slice t[100], w[16];
+  int nt = json_array(tags, t, 100);
+  if (nt < 0 || nt > 100) return false;
+  Sha256 h;
+  Ziel z(nullptr, 0, &h);
+  z.put("[0,\"", 4);
+  z.hex(pk, 32);
+  z.put("\",", 2);
+  z.zahl(created);
+  z.put(",", 1);
+  z.zahl(kind);
+  z.put(",[", 2);
+  for (int i = 0; i < nt; ++i) {
+    if (!t[i].n || t[i].p[0] != '[') return false;
+    int nw = json_array(t[i], w, 16);
+    if (nw < 0 || nw > 16) return false;
+    z.put(i ? ",[" : "[", i ? 2 : 1);
+    for (int j = 0; j < nw; ++j) {
+      if (j) z.put(",", 1);
+      if (!json_text_hash(w[j], z, tmp, tmp_cap)) return false;
+    }
+    z.put("]", 1);
+  }
+  z.put("],", 2);
+  if (!json_text_hash(content, z, tmp, tmp_cap)) return false;
+  z.put("]", 1);
+  h.final(id);
+  return true;
 }
 
 size_t nostr_event_bauen(const uint8_t sk[32], const NostrEvent& e, const uint8_t* aux32, char* out, size_t cap,
