@@ -8,7 +8,9 @@
 #ifdef ARDUINO
 #include <Arduino.h>
 #endif
-#ifndef ESP_PLATFORM
+#ifdef _WIN32
+#include <direct.h>
+#elif !defined(FDB_USING_FAL_MODE)
 #include <sys/stat.h>
 #endif
 
@@ -30,20 +32,32 @@ namespace bcon {
 namespace {
 fdb_time_t no_time() { return 0; }
 
-bool erase_where(const char* where) {
+// Bereich leeren. Dateimodus: die Sektordateien der Datenbank entfernen ("<name>.fdb.<n>", Name wie FlashDB auf
+// 8 Zeichen gekuerzt), ohne Shell - geht am PC und im Dateisystem des Geraets.
+bool erase_where(const char* where, const char* name, size_t size) {
 #ifdef FDB_USING_FAL_MODE
+  (void)name;
+  (void)size;
   const fal_partition* p = fal_partition_find(where);
   return p && fal_partition_erase_all(p) >= 0;
 #else
-  // Dateimodus: alle Dateien im Verzeichnis entfernen (nur unsere Testverzeichnisse)
-  char cmd[96];
-  snprintf(cmd, sizeof cmd, "rm -f %s/*", where);
-  return system(cmd) == 0 || true;
+  char pfad[128];
+  for (size_t i = 0; i * 4096 < size; ++i) {
+    snprintf(pfad, sizeof pfad, "%s/%.8s.fdb.%u", where, name, static_cast<unsigned>(i));
+    remove(pfad);
+  }
+  return true;
 #endif
 }
 
 #ifndef FDB_USING_FAL_MODE
-void ensure_dir(const char* where) { mkdir(where, 0755); }
+void ensure_dir(const char* where) {
+#ifdef _WIN32
+  _mkdir(where);
+#else
+  mkdir(where, 0755);
+#endif
+}
 #endif
 
 // Rueckruf-Huelle fuer FlashDB-Iterationen mit Lambda
@@ -109,7 +123,7 @@ void TopicLog::close() {
 
 bool TopicLog::format() {
   close();
-  erase_where(where_);
+  erase_where(where_, name_, pc_size_);
   return open(name_, where_, max_blob_, pc_size_);
 }
 
@@ -139,15 +153,33 @@ bool TopicLog::append_at(uint32_t num, const void* blob, size_t n) {
   return true;
 }
 
-size_t TopicLog::read(uint32_t num, void* buf, size_t cap, bool* deleted) const {
+size_t TopicLog::read(uint32_t num, void* buf, size_t cap, bool* deleted, bool* marked) const {
   size_t got = 0;
   ts_iter(const_cast<fdb_tsdb_t>(&db_), num, num, false, [&](fdb_tsl_t tsl) {
     if (tsl->status == FDB_TSL_PRE_WRITE) return false;
     got = read_tsl(const_cast<fdb_tsdb_t>(&db_), tsl, buf, cap);
     if (deleted) *deleted = tsl->status == FDB_TSL_DELETED;
+    if (marked) *marked = tsl->status == FDB_TSL_USER_STATUS1;
     return true;
   });
   return got;
+}
+
+static TopicLog::Stand stand_von(fdb_tsl_status_t st) {
+  return st == FDB_TSL_DELETED ? TopicLog::kGeloescht : st == FDB_TSL_USER_STATUS1 ? TopicLog::kMarkiert : TopicLog::kNeu;
+}
+
+void TopicLog::each_stand(uint32_t from, uint32_t to, bool reverse, uint8_t* buf, size_t cap, CbStand cb,
+                          void* arg) const {
+  if (!open_) return;
+  if (!from) from = 1;
+  if (!to || to > last_) to = last_;
+  if (from > to) return;
+  ts_iter(const_cast<fdb_tsdb_t>(&db_), from, to, reverse, [&](fdb_tsl_t tsl) {
+    if (tsl->status == FDB_TSL_PRE_WRITE) return false;  // halb geschrieben (Stromausfall)
+    size_t n = read_tsl(const_cast<fdb_tsdb_t>(&db_), tsl, buf, cap);
+    return cb(static_cast<uint32_t>(tsl->time), buf, n, stand_von(tsl->status), arg);
+  });
 }
 
 void TopicLog::each(uint32_t from, uint32_t to, bool reverse, uint8_t* buf, size_t cap, Cb cb, void* arg) const {
@@ -167,14 +199,25 @@ size_t TopicLog::count(uint32_t from, uint32_t to) const {
   if (!from) from = 1;
   if (!to || to > last_) to = last_;
   if (from > to) return 0;
-  return fdb_tsl_query_count(const_cast<fdb_tsdb_t>(&db_), static_cast<fdb_time_t>(from),
-                             static_cast<fdb_time_t>(to), FDB_TSL_WRITE);
+  fdb_tsdb_t db = const_cast<fdb_tsdb_t>(&db_);
+  return fdb_tsl_query_count(db, static_cast<fdb_time_t>(from), static_cast<fdb_time_t>(to), FDB_TSL_WRITE) +
+         fdb_tsl_query_count(db, static_cast<fdb_time_t>(from), static_cast<fdb_time_t>(to), FDB_TSL_USER_STATUS1);
 }
 
 bool TopicLog::mark_deleted(uint32_t num) {
   bool ok = false;
   ts_iter(&db_, num, num, false, [&](fdb_tsl_t tsl) {
-    if (tsl->status == FDB_TSL_WRITE) ok = fdb_tsl_set_status(&db_, tsl, FDB_TSL_DELETED) == FDB_NO_ERR;
+    if (tsl->status == FDB_TSL_WRITE || tsl->status == FDB_TSL_USER_STATUS1)
+      ok = fdb_tsl_set_status(&db_, tsl, FDB_TSL_DELETED) == FDB_NO_ERR;
+    return true;
+  });
+  return ok;
+}
+
+bool TopicLog::mark(uint32_t num) {
+  bool ok = false;
+  ts_iter(&db_, num, num, false, [&](fdb_tsl_t tsl) {
+    if (tsl->status == FDB_TSL_WRITE) ok = fdb_tsl_set_status(&db_, tsl, FDB_TSL_USER_STATUS1) == FDB_NO_ERR;
     return true;
   });
   return ok;
@@ -224,7 +267,7 @@ void Kv::close() {
 
 bool Kv::format() {
   close();
-  erase_where(where_);
+  erase_where(where_, name_, pc_size_);
   return open(name_, where_, pc_size_);
 }
 

@@ -1,13 +1,12 @@
-// Kern-Tests am PC (pio test -e native, in WSL): bcon_core ohne mbs-Code.
-//   store: TopicLog, Kv (FlashDB im Dateimodus unter /tmp/bcon_core_test), FpTable
+// Kern-Tests am PC (pio test -e native in WSL, oder tools/msvc_test.bat unter Windows): bcon_core ohne mbs-Code.
+//   store: TopicLog, Kv (FlashDB im Dateimodus unter .pio/bcst), FpTable
 //   json:  json_lite gegen JSONTestSuite (falls vorhanden) und Mutations-Fuzzer (A13), mit ASan/UBSan
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unity.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -18,15 +17,14 @@ using namespace bcon;
 
 namespace {
 
-const char* kRoot = "/tmp/bcon_core_test";
+namespace fs = std::filesystem;
 
 std::string dir(const char* name) {
-  mkdir(kRoot, 0755);
-  std::string d = std::string(kRoot) + "/" + name;
-  std::string cmd = "rm -rf " + d;
-  (void)system(cmd.c_str());
-  mkdir(d.c_str(), 0755);
-  return d;
+  fs::path d = fs::path(".pio") / "bcst" / name;  // relativ und kurz: where hat 48 Zeichen
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d, ec);
+  return d.generic_string();
 }
 
 struct Rec {
@@ -84,6 +82,29 @@ void test_topiclog_append_read_each() {
   TEST_ASSERT_EQUAL(99, t.count(1, 100));
   TEST_ASSERT_EQUAL(sizeof back, t.read(50, &back, sizeof back, &del));
   TEST_ASSERT_TRUE(del);
+  // markieren ("gelesen"): nur einmal, zaehlt weiter mit, danach loeschbar; geloeschte nicht markierbar
+  bool mk = false;
+  TEST_ASSERT_TRUE(t.mark(60));
+  TEST_ASSERT_FALSE(t.mark(60));
+  TEST_ASSERT_FALSE(t.mark(50));
+  TEST_ASSERT_EQUAL(99, t.count(1, 100));
+  TEST_ASSERT_EQUAL(sizeof back, t.read(60, &back, sizeof back, &del, &mk));
+  TEST_ASSERT_TRUE(mk);
+  TEST_ASSERT_FALSE(del);
+  TEST_ASSERT_TRUE(t.mark(61));
+  TEST_ASSERT_TRUE(t.mark_deleted(61));
+  TEST_ASSERT_EQUAL(98, t.count(1, 100));
+  struct St {
+    uint8_t s[4];
+  } st{};
+  t.each_stand(59, 62, false, buf, sizeof buf, [](uint32_t num, const uint8_t*, size_t, TopicLog::Stand s, void* a) {
+    static_cast<St*>(a)->s[num - 59] = s;
+    return false;
+  }, &st);
+  TEST_ASSERT_EQUAL(TopicLog::kNeu, st.s[0]);
+  TEST_ASSERT_EQUAL(TopicLog::kMarkiert, st.s[1]);
+  TEST_ASSERT_EQUAL(TopicLog::kGeloescht, st.s[2]);
+  TEST_ASSERT_EQUAL(TopicLog::kNeu, st.s[3]);
   // eigene Nummer: nur aufsteigend
   TEST_ASSERT_FALSE(t.append_at(100, &back, sizeof back));
   TEST_ASSERT_TRUE(t.append_at(500, &back, sizeof back));
@@ -94,7 +115,10 @@ void test_topiclog_append_read_each() {
   TEST_ASSERT_TRUE(u.open("t1", d.c_str(), 64, 64 * 1024));
   TEST_ASSERT_EQUAL_UINT32(500, u.last());
   TEST_ASSERT_EQUAL_UINT32(1, u.first());
-  TEST_ASSERT_EQUAL(100, u.count(0, 0));
+  TEST_ASSERT_EQUAL(99, u.count(0, 0));  // 50 und 61 geloescht, 500 dazu
+  bool mk2 = false;
+  TEST_ASSERT_EQUAL(sizeof back, u.read(60, &back, sizeof back, nullptr, &mk2));
+  TEST_ASSERT_TRUE(mk2);  // Markierung bleibt nach dem Neuoeffnen
   u.close();
 }
 
@@ -113,6 +137,12 @@ void test_topiclog_rollover() {
   TEST_ASSERT_LESS_OR_EQUAL(cap, t.count(0, 0));
   TEST_ASSERT_EQUAL(0, t.read(1, blob, sizeof blob));
   TEST_ASSERT_EQUAL(sizeof blob, t.read(t.last(), blob, sizeof blob));
+  // format: Bereich leer (Dateimodus: Sektordateien entfernt), danach wieder beschreibbar
+  TEST_ASSERT_TRUE(t.format());
+  TEST_ASSERT_EQUAL_UINT32(0, t.last());
+  TEST_ASSERT_EQUAL(0, t.count(0, 0));
+  TEST_ASSERT_TRUE(t.append(blob, sizeof blob));
+  TEST_ASSERT_EQUAL_UINT32(1, t.last());
   t.close();
 }
 
@@ -246,21 +276,19 @@ std::vector<std::string> g_corpus;
 void load_suite() {
   const char* d = getenv("JSONTESTSUITE");
   if (!d) d = "/tmp/JSONTestSuite/test_parsing";
-  DIR* dd = opendir(d);
-  if (!dd) return;
-  while (dirent* e = readdir(dd)) {
-    if (e->d_name[0] == '.') continue;
-    std::string path = std::string(d) + "/" + e->d_name;
-    FILE* f = fopen(path.c_str(), "rb");
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(d, ec)) {
+    std::string name = e.path().filename().string();
+    if (name[0] == '.') continue;
+    FILE* f = fopen(e.path().string().c_str(), "rb");
     if (!f) continue;
     std::string s;
     char b[4096];
     size_t r;
     while ((r = fread(b, 1, sizeof b, f)) > 0) s.append(b, r);
     fclose(f);
-    g_corpus.push_back(std::string(e->d_name) + '\0' + s);
+    g_corpus.push_back(name + '\0' + s);
   }
-  closedir(dd);
 }
 
 void test_json_testsuite() {

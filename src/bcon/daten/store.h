@@ -42,13 +42,19 @@ class TopicLog {
   // Anhaengen mit naechster Nummer (last + 1) bzw. mit eigener Nummer (> last).
   bool append(const void* blob, size_t n, uint32_t* num = nullptr);
   bool append_at(uint32_t num, const void* blob, size_t n);
-  // Eintrag lesen; Rueckgabe Laenge (0 = fehlt oder halb geschrieben). deleted optional.
-  size_t read(uint32_t num, void* buf, size_t cap, bool* deleted = nullptr) const;
+  // Eintrag lesen; Rueckgabe Laenge (0 = fehlt oder halb geschrieben). deleted/marked optional.
+  size_t read(uint32_t num, void* buf, size_t cap, bool* deleted = nullptr, bool* marked = nullptr) const;
   // Eintraege mit Nummer in [from, to] durchlaufen, Inhalt jeweils in buf (cap). cb liefert true = Abbruch.
   using Cb = bool (*)(uint32_t num, const uint8_t* blob, size_t n, bool deleted, void* arg);
   void each(uint32_t from, uint32_t to, bool reverse, uint8_t* buf, size_t cap, Cb cb, void* arg) const;
-  size_t count(uint32_t from, uint32_t to) const;  // nicht geloeschte in [from, to]
+  size_t count(uint32_t from, uint32_t to) const;  // nicht geloeschte in [from, to] (markierte zaehlen mit)
   bool mark_deleted(uint32_t num);
+  // Markierung, z. B. "gelesen" (FlashDB-Status USER_STATUS1, 19.10.2026): Stand geht nur vorwaerts,
+  // neu -> markiert -> geloescht. false = fehlt, schon markiert oder geloescht.
+  bool mark(uint32_t num);
+  enum Stand : uint8_t { kNeu = 0, kMarkiert = 1, kGeloescht = 2 };
+  using CbStand = bool (*)(uint32_t num, const uint8_t* blob, size_t n, Stand stand, void* arg);
+  void each_stand(uint32_t from, uint32_t to, bool reverse, uint8_t* buf, size_t cap, CbStand cb, void* arg) const;
   size_t capacity() const;  // hoechstens so viele Eintraege der Groesse max_blob
   Usage usage() const;
 
