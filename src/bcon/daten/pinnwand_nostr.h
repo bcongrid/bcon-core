@@ -65,5 +65,18 @@ bool siegel_pruefen(const EventBau& b, const uint8_t ursprung[6], const Siegel& 
 size_t event_json(const EventBau& b, const uint8_t ursprung[6], const Siegel& s, char* out, size_t cap,
                   uint8_t id_out[32] = nullptr);
 
+// Rueckweg (Schritt 2b, 19.10.2026): Event-Objekt {...} vom Relay zurueck in Rahmen + Siegel. Nur das b:con-Format
+// oben: Aus den gelesenen Feldern wird das Event mit bau_eintrag/bau_checkin neu gebaut und die Signatur ueber die
+// neu gebildete ID geprueft; jede Abweichung (fremde/zusaetzliche Tags, andere Reihenfolge, ursprung != pubkey)
+// scheitert. art: kEintragR (4434/4432) oder kCheckinR (34431). e.text zeigt in text (nullterminiert).
+struct AusEvent {
+  uint8_t art = 0;
+  Eintrag e;
+  Checkin c;
+  Siegel s;
+  uint8_t id[32] = {};
+};
+bool aus_event(const char* json, size_t n, AusEvent& a, char* text, size_t text_cap, EventBau& b);
+
 }  // namespace pinnwand
 }  // namespace bcon

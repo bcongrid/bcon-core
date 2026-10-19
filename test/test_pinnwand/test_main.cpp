@@ -524,6 +524,86 @@ static void test_event_checkin() {
   TEST_ASSERT_FALSE(bau_checkin(leer, 1792000000, ab, b));
 }
 
+// Rueckweg (2b): event_json -> aus_event liefert dieselben Felder und dieselbe ID; jede Aenderung scheitert
+static std::string json_fall(EventBau& b, uint32_t nr, uint8_t art, uint32_t ablauf) {
+  Siegel s;
+  TEST_ASSERT_TRUE(siegeln(kSk, b, kUrs, nr, art, ablauf, kAux0, s));
+  static char js[1500];
+  TEST_ASSERT_TRUE(event_json(b, kUrs, s, js, sizeof js) > 0);
+  return js;
+}
+static bool aus(const std::string& j, AusEvent& a, char* text, size_t cap) {
+  EventBau b;
+  return aus_event(j.data(), j.size(), a, text, cap, b);
+}
+static std::string ersetze(std::string j, const char* alt, const char* neu) {
+  size_t i = j.find(alt);
+  TEST_ASSERT_TRUE(i != std::string::npos);
+  return j.replace(i, strlen(alt), neu);
+}
+static void test_aus_event() {
+  char text[600];
+  AusEvent a;
+  // Fall E: Eintrag mit Ziel, Sachgebiet, Hash, Name
+  Eintrag e = beispiel();
+  memcpy(e.ursprung, kUrs, 6);
+  e.ziel = 1011;
+  uint32_t ca = 1792000000, ab = ca + 336 * 3600;
+  EventBau b;
+  TEST_ASSERT_TRUE(bau_eintrag(e, ca, ab, b));
+  std::string j = json_fall(b, 13, 'P', ab);
+  TEST_ASSERT_TRUE(aus(j, a, text, sizeof text));
+  TEST_ASSERT_EQUAL('P', a.art);
+  TEST_ASSERT_EQUAL_STRING("8a62a6dfcd6356338671191895e67973709145e91d5cea16f803330a05bfeb9b", hex(a.id, 32).c_str());
+  TEST_ASSERT_EQUAL_MEMORY(kUrs, a.e.ursprung, 6);
+  TEST_ASSERT_EQUAL_UINT32(13, a.e.nr);
+  TEST_ASSERT_EQUAL(1011, a.e.ziel);
+  TEST_ASSERT_EQUAL(e.absicht, a.e.absicht);
+  TEST_ASSERT_EQUAL(e.sach, a.e.sach);
+  TEST_ASSERT_EQUAL_STRING(e.name, a.e.name);
+  TEST_ASSERT_EQUAL_MEMORY(e.hash, a.e.hash, 4);
+  TEST_ASSERT_EQUAL(336, a.e.rest_h);
+  TEST_ASSERT_EQUAL_UINT32(ab, a.s.ablauf);
+  TEST_ASSERT_EQUAL_STRING_LEN(e.text, a.e.text, e.text_n);
+  // Aenderungen: Text, zusaetzlicher Tag, Ursprung, Signatur, zu kleiner Textpuffer
+  TEST_ASSERT_FALSE(aus(ersetze(j, "Betten", "Bettem"), a, text, sizeof text));
+  TEST_ASSERT_FALSE(aus(ersetze(j, "\"tags\":[", "\"tags\":[[\"t\",\"x\"],"), a, text, sizeof text));
+  TEST_ASSERT_FALSE(aus(ersetze(j, "\"ursprung\",\"84bf", "\"ursprung\",\"84bE"), a, text, sizeof text));
+  TEST_ASSERT_FALSE(aus(ersetze(j, "\"sig\":\"24", "\"sig\":\"25"), a, text, sizeof text));
+  TEST_ASSERT_FALSE(aus(j, a, text, 10));
+  TEST_ASSERT_FALSE(aus(ersetze(j, "\"kind\":4434", "\"kind\":1"), a, text, sizeof text));
+  // Fall V: Vermisst, Text mit Anfuehrungszeichen und Zeilenumbruch
+  Eintrag v;
+  memcpy(v.ursprung, kUrs, 6);
+  v.nr = 2;
+  v.absicht = kVermisst;
+  v.text = "Bert \"Test\" | gesehen\nam Markt";
+  v.text_n = (uint16_t)strlen(v.text);
+  uint32_t av = ca + 168 * 3600;
+  TEST_ASSERT_TRUE(bau_eintrag(v, ca, av, b));
+  TEST_ASSERT_TRUE(aus(json_fall(b, 2, 'P', av), a, text, sizeof text));
+  TEST_ASSERT_EQUAL(kVermisst, a.e.absicht);
+  TEST_ASSERT_EQUAL_STRING("37d91cbd12aa2e2e9197628f17bbd979d90f073810bf192818c1392653ae7f41", hex(a.id, 32).c_str());
+  TEST_ASSERT_EQUAL_STRING(v.text, text);
+  // Fall C: Check-in
+  Checkin c;
+  memcpy(c.ursprung, kUrs, 6);
+  c.nr = 7;
+  c.plz = 1067;
+  c.status = kHilfe;
+  strcpy(c.name, "Anna");
+  TEST_ASSERT_TRUE(bau_checkin(c, ca, av, b));
+  j = json_fall(b, 7, 'C', av);
+  TEST_ASSERT_TRUE(aus(j, a, text, sizeof text));
+  TEST_ASSERT_EQUAL('C', a.art);
+  TEST_ASSERT_EQUAL_STRING("9945d2d33cfbe3b0417f40c662b341fbb65fbbef913d767ed7d57461175d6cbf", hex(a.id, 32).c_str());
+  TEST_ASSERT_EQUAL_UINT32(1067, a.c.plz);
+  TEST_ASSERT_EQUAL(kHilfe, a.c.status);
+  TEST_ASSERT_EQUAL_STRING("Anna", a.c.name);
+  TEST_ASSERT_FALSE(aus(ersetze(j, "01067-", "01068-"), a, text, sizeof text));
+  TEST_ASSERT_FALSE(aus(ersetze(j, "\"hilfe\"", "\"ok\""), a, text, sizeof text));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_listen);
@@ -541,5 +621,6 @@ int main() {
   RUN_TEST(test_event_eintrag);
   RUN_TEST(test_event_vermisst_folge);
   RUN_TEST(test_event_checkin);
+  RUN_TEST(test_aus_event);
   return UNITY_END();
 }
