@@ -7,7 +7,9 @@
 
 #ifdef ESP_PLATFORM
 #include <esp_netif.h>
+#include <esp_netif_net_stack.h>
 #include <freertos/FreeRTOS.h>
+#include <lwip/netif.h>
 #include <lwip/inet.h>
 #include <lwip/sockets.h>
 #endif
@@ -59,39 +61,43 @@ void start(const uint8_t geheim[32], const char* netif) {
 bool tick(char* meldung, size_t cap) {
   esp_netif_t* n = nif();
   if (!g_bereit || !n) return false;
-  esp_ip6_addr_t alle[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
-  int k = esp_netif_get_all_ip6(n, alle);
+  // Praefix aus einer SLAAC-Adresse, bevorzugt (preferred) vor veraltet (deprecated): Nach einem Praefixwechsel
+  // behaelt lwIP die alte SLAAC-Adresse bis zum Ende ihrer Gueltigkeit und die selbst angelegte abgeleitete Adresse
+  // fuer immer. Frueher nahm tick() das Praefix der vorhandenen abgeleiteten Adresse -> blieb beim alten Praefix
+  // haengen, bis zum Neustart (Relay 19.10.2026: af5a:b400 statt afb4:3e00, von aussen nicht erreichbar).
+  struct netif* ln = static_cast<struct netif*>(esp_netif_get_netif_impl(n));
+  if (!ln) return false;
   const uint8_t* praefix = nullptr;
-  bool schon = false;
-  for (int i = 0; i < k; ++i) {
-    if (!ist_global(alle[i])) continue;
-    const uint8_t* b = reinterpret_cast<const uint8_t*>(alle[i].addr);
+  const uint8_t* abgeleitet = nullptr;
+  bool bevorzugt = false;
+  for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; ++i) {
+    uint8_t st = netif_ip6_addr_state(ln, i);
+    if (!ip6_addr_isvalid(st)) continue;
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(netif_ip6_addr(ln, i)->addr);
+    if ((b[0] & 0xE0) != 0x20) continue;  // nur global (2000::/3)
     if (!memcmp(b + 8, g_iid, 8)) {
-      schon = true;
-      praefix = b;
-      break;
+      abgeleitet = b;
+      continue;
     }
-    if (!praefix) praefix = b;  // SLAAC-Adresse: liefert das aktuelle /64
+    bool p = ip6_addr_ispreferred(st);
+    if (!praefix || (p && !bevorzugt)) praefix = b, bevorzugt = p;
   }
+  if (!praefix) praefix = abgeleitet;  // ohne SLAAC: vorhandene abgeleitete Adresse behalten
   if (!praefix) {
     portENTER_CRITICAL(&g_mux);
     g_adr_ok = false;
     portEXIT_CRITICAL(&g_mux);
     return false;
   }
+  bool schon = abgeleitet && !memcmp(abgeleitet, praefix, 8);
+  if (abgeleitet && !schon) {  // Praefixwechsel: alte abgeleitete Adresse entfernen
+    esp_ip6_addr_t a = {};
+    memcpy(a.addr, abgeleitet, 16);
+    esp_netif_remove_ip6_address(n, &a);
+  }
   uint8_t ziel[16];
   memcpy(ziel, praefix, 8);
   memcpy(ziel + 8, g_iid, 8);
-  portENTER_CRITICAL(&g_mux);
-  bool alt_anders = g_adr_ok && memcmp(g_adr, ziel, 16);
-  uint8_t alt[16];
-  memcpy(alt, g_adr, 16);
-  portEXIT_CRITICAL(&g_mux);
-  if (alt_anders) {  // Praefixwechsel: alte abgeleitete Adresse entfernen
-    esp_ip6_addr_t a = {};
-    memcpy(a.addr, alt, 16);
-    esp_netif_remove_ip6_address(n, &a);
-  }
   bool etwas = false;
   if (!schon) {
     esp_ip6_addr_t a = {};
