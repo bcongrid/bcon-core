@@ -23,7 +23,11 @@
 //   ["von", <12 hex>, "<von_nr>"]
 // Relay-Rueckfall ohne e-Tag bzw. fremder Schluessel: erledigt/weg gilt, wenn die ersten 4 B von SHA-256(geheimnis)
 // gleich dem ["hash"] des Eintrags mit gleichem ["ursprung"] sind (geheimnis_hash, pinnwand.h).
-// Check-in (34431) folgt nach Klaerung des Datenschutzes (Name/PLZ oeffentlich?) mit der Konzept-Sitzung.
+// Art 34431 (Check-in, Nutzerin 19.10.2026 06:26: Relays nehmen ihn an, hoechstens 7 Tage), content = Vorname:
+//   ["d", "<plz5>-<12 hex ursprung>-<nr>"]          je Check-in eindeutig: die Box signiert alle Check-ins ihrer
+//                                                  Besucher mit einem Schluessel; d = PLZ allein liesse am Relay nur
+//                                                  den letzten je Box und PLZ uebrig (Abweichung von ARTEN.md, gemeldet)
+//   ["status", "ok"|"hilfe"] ["ursprung", <12 hex>, "<nr>"] ["expiration", "<ablauf>"] (Pflicht, Siegel-Art 'C')
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -34,7 +38,7 @@
 namespace bcon {
 namespace pinnwand {
 
-constexpr uint32_t kArtEintrag = 4434, kArtVermisst = 4432, kArtFolge = 4435, kArtWeg = 5;
+constexpr uint32_t kArtEintrag = 4434, kArtVermisst = 4432, kArtFolge = 4435, kArtWeg = 5, kArtCheckin = 34431;
 
 // Arbeitsbereich fuer ein Event (Tags zeigen in puf). Nach dem Bau gueltig, solange b lebt.
 struct EventBau {
@@ -47,6 +51,7 @@ struct EventBau {
 
 bool bau_eintrag(const Eintrag& e, uint32_t created_at, uint32_t ablauf, EventBau& b);
 bool bau_folge(const Folge& f, uint32_t created_at, EventBau& b);
+bool bau_checkin(const Checkin& c, uint32_t created_at, uint32_t ablauf, EventBau& b);   // ablauf Pflicht
 
 // Ursprung: Event-ID bilden und signieren. b muss mit denselben created_at/ablauf gebaut sein. Prueft, dass der
 // Schluessel zum Ursprung im Rahmen passt (ursprung == pubkey[0..6]). aux32: Hilfszufall (darf nullptr sein).

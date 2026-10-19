@@ -102,6 +102,23 @@ bool bau_folge(const Folge& f, uint32_t created_at, EventBau& b) {
   return ok;
 }
 
+bool bau_checkin(const Checkin& c, uint32_t created_at, uint32_t ablauf, EventBau& b) {
+  if (!created_at || !ablauf || c.status > kHilfe || c.plz > 99999 || !c.name[0]) return false;
+  beginnen(b, kArtCheckin, created_at);
+  char d[32];
+  char u[13];
+  for (int i = 0; i < 6; i++) snprintf(u + 2 * i, 3, "%02x", c.ursprung[i]);
+  snprintf(d, sizeof d, "%05lu-%s-%lu", (unsigned long)c.plz, u, (unsigned long)c.nr);
+  bool ok = tag(b, 2, "d", ablegen(b, d));
+  ok = ok && tag(b, 2, "status", c.status == kHilfe ? "hilfe" : "ok");
+  ok = ok && tag(b, 3, "ursprung", hex(b, c.ursprung, 6), zahl(b, c.nr));
+  ok = ok && tag(b, 2, "expiration", zahl(b, ablauf));
+  const char* n = ablegen(b, c.name);
+  if (!ok || !n) return false;
+  b.e.content = n;
+  return true;
+}
+
 bool siegeln(const uint8_t sk[32], const EventBau& b, const uint8_t ursprung[6], uint32_t nr, uint8_t art,
              uint32_t ablauf, const uint8_t* aux32, Siegel& s) {
   uint8_t pk33[33];

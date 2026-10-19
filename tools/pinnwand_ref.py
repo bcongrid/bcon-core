@@ -113,3 +113,10 @@ tags = [["e", e_id], ["ursprung", urs, "13"], ["stand", "erledigt"], ["geheimnis
 i = ident(pk.hex(), ca + 60, 4435, tags, "")
 print("F id    ", i.hex())
 print("F sig   ", sign(sk, i, aux).hex())
+
+# Fall C: Check-in „hilfe“, PLZ 01067 (fuehrende Null), nr 7, Name „Anna“, Ablauf 7 Tage
+# d verlustfrei je Check-in (die Box signiert alle Check-ins mit ihrem Schluessel): "<plz5>-<ursprung>-<nr>"
+tags = [["d", "01067-" + urs + "-7"], ["status", "hilfe"], ["ursprung", urs, "7"], ["expiration", str(ca + 168 * 3600)]]
+i = ident(pk.hex(), ca, 34431, tags, "Anna")
+print("C id    ", i.hex())
+print("C sig   ", sign(sk, i, aux).hex())

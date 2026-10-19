@@ -497,6 +497,33 @@ static void test_event_vermisst_folge() {
   TEST_ASSERT_EQUAL_UINT32(kArtWeg, b.e.kind);
 }
 
+// Check-in 34431 (Fall C in tools/pinnwand_ref.py): bC + bQ(art 'C') -> Event mit d je Check-in
+static void test_event_checkin() {
+  Checkin c;
+  memcpy(c.ursprung, kUrs, 6);
+  c.nr = 7;
+  c.plz = 1067;   // 01067: fuehrende Null im d-Tag
+  c.status = kHilfe;
+  strcpy(c.name, "Anna");
+  uint8_t r[64];
+  size_t n = checkin_kodieren(c, r, sizeof r);
+  Checkin cd;
+  TEST_ASSERT_TRUE(checkin_lesen(r, n, cd));
+  EventBau b;
+  TEST_ASSERT_FALSE(bau_checkin(cd, 1792000000, 0, b));   // ohne expiration kein Event
+  uint32_t ab = 1792000000 + 168 * 3600;
+  TEST_ASSERT_TRUE(bau_checkin(cd, 1792000000, ab, b));
+  TEST_ASSERT_EQUAL_UINT32(kArtCheckin, b.e.kind);
+  TEST_ASSERT_EQUAL_STRING("01067-84bf7562262b-7", b.e.tags[0].w[1]);
+  TEST_ASSERT_EQUAL_STRING("Anna", b.e.content);
+  siegel_pruefen_fall(b, 7, 'C', ab, "9945d2d33cfbe3b0417f40c662b341fbb65fbbef913d767ed7d57461175d6cbf",
+                      "020d93576c3cdad1ca2a6de549399e9dbb8dcfff587921bdfecd76748925c316"
+                      "3e0fdcf8eb1acfa92487ce564b669abf2ac8b0c2a78af081cc8fa07b4a759f91");
+  Checkin leer = cd;
+  leer.name[0] = 0;
+  TEST_ASSERT_FALSE(bau_checkin(leer, 1792000000, ab, b));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_listen);
@@ -513,5 +540,6 @@ int main() {
   RUN_TEST(test_siegel_rahmen);
   RUN_TEST(test_event_eintrag);
   RUN_TEST(test_event_vermisst_folge);
+  RUN_TEST(test_event_checkin);
   return UNITY_END();
 }
