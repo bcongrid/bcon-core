@@ -295,11 +295,10 @@ static void test_nachliefern() {
   TEST_ASSERT_EQUAL(1, ab.gesendet.size());
   for (uint32_t t = 5030; t < 6000; t += 30) nl.loop(t);
   TEST_ASSERT_EQUAL(4, ab.gesendet.size());
-  // drei Auftraege belegen, vierter wird verworfen; gleicher (ziel, art) ersetzt
+  // zwei Auftraege belegen, ein dritter wird verworfen; gleicher (ziel, art) ersetzt
   TEST_ASSERT_TRUE(nl.auftrag(kA, leer, 9, 0, 1000, 10, kHalloR));
   TEST_ASSERT_TRUE(nl.auftrag(kB, leer, 9, 0, 1000, 10, kHalloR));
-  TEST_ASSERT_TRUE(nl.auftrag(kC, leer, 9, 0, 1000, 10, kHalloR));
-  TEST_ASSERT_TRUE(nl.auftrag(kC, leer, 9, 0, 1000, 10, kHalloR));
+  TEST_ASSERT_TRUE(nl.auftrag(kB, leer, 9, 0, 1000, 10, kHalloR));
   TEST_ASSERT_FALSE(nl.auftrag(kC, leer, 9, 0, 1000, 10, kAnfrageR));
   TEST_ASSERT_EQUAL(1, nl.verworfen());
 

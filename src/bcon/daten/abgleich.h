@@ -46,7 +46,7 @@ uint32_t uhr_summe(const Uhr& u);
 // ── Buchfuehrung je Ursprung ────────────────────────────────
 class UhrBuch {
  public:
-  static constexpr int kMax = 96;  // gemerkte Urspruenge (in der Uhr hoechstens Uhr::kMax = 64)
+  static constexpr int kMax = 80;  // gemerkte Urspruenge (in der Uhr hoechstens Uhr::kMax = 64)
   // Eintrag (ursprung, nr) liegt vor; zeit = Erstellung (Unix-s, 0 unbekannt). jetzt_ms fuer die Lueckenfrist.
   void merke(const uint8_t u[6], uint32_t nr, uint32_t zeit, uint32_t jetzt_ms);
   uint32_t lueckenlos(const uint8_t u[6]) const;  // 0 = unbekannt
@@ -57,6 +57,8 @@ class UhrBuch {
   int luecken_schliessen(uint32_t jetzt_ms, uint32_t frist_ms);
   int anzahl() const { return n_; }
   int offene_luecken() const;
+  // Seit dem letzten Aufruf geaenderte Urspruenge (hoechstens max, fuer das Hallo); setzt die Merker zurueck
+  int geaenderte_holen(Uhr::E* out, int max);
 
  private:
   struct E {
@@ -65,6 +67,7 @@ class UhrBuch {
     uint64_t bits;  // Bit i = Nummer bis + 2 + i vorhanden (bis + 1 fehlt, sonst waere bis groesser)
     uint32_t zeit;
     uint32_t luecke_seit;  // 0 = keine Luecke
+    bool geaendert;        // lueckenlos-bis ist seit dem letzten Hallo gewachsen
   };
   E* finden(const uint8_t u[6]);
   const E* finden(const uint8_t u[6]) const;
@@ -144,6 +147,7 @@ class Abgleich {
   void abschnitt_beginnen(uint32_t jetzt);
   void abweichung(uint32_t jetzt);
   bool bremse(const uint8_t absender[6], bool anfrage, uint32_t summe, uint32_t jetzt);  // true = gebremst
+  void anfrage_verarbeiten(const uint8_t absender[6], const Uhr& uhr, uint32_t jetzt);
 
   AbgleichParams p_;
   uint8_t ich_[6] = {};
@@ -161,14 +165,14 @@ class Abgleich {
   bool anfrage_geplant_ = false;
   uint32_t anfrage_um_ = 0;
   uint32_t luecken_pruefung_ = 0;
-  Uhr vorher_;
+  // Mehrteilige Anfragen (ab 21 Urspruengen) zusammensetzen; einteilige gehen ohne Sammler (RAM sparen)
   struct Sammler {
     bool belegt = false;
     uint8_t absender[6];
     uint8_t teile = 0, da = 0;
     uint32_t seit = 0;
     Uhr uhr;
-  } sammler_[2];
+  } sammler_;
   struct Bremse {
     uint8_t u[6];
     uint32_t anfrage, hallo, summe;  // summe: Uhr der zuletzt beantworteten Anfrage

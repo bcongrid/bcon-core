@@ -172,7 +172,7 @@ struct Lieferquelle {
 
 class Nachliefern {
  public:
-  static constexpr int kAuftraege = 3;
+  static constexpr int kAuftraege = 2;   // je Auftrag eine Uhr-Kopie (641 B); RAM sparen (19.10.2026)
   void begin(const Lieferquelle& q) { q_ = q; }
   // Auftrag fuer ziel anlegen bzw. den gleichen (ziel, art) ersetzen. false = alle belegt (verworfen() + 1)
   bool auftrag(const uint8_t ziel[6], const Uhr& uhr, int max_rahmen, uint32_t jetzt, uint32_t start_in_ms,

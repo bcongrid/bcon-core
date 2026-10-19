@@ -15,6 +15,10 @@ uint32_t get32(const uint8_t* p) {
 }
 bool kopf2(const uint8_t* p, size_t n, char b) { return n >= 3 && p[0] == 'b' && p[1] == (uint8_t)b && p[2] == kVersion2; }
 
+// Arbeits-Uhren, gemeinsam fuer alle Abgleich-Instanzen (eine Hauptschleife, nie gleichzeitig benutzt; RAM sparen):
+// g_arbeit = eigene Uhr (Hallo, Anfrage, Vergleich), g_teil = empfangenes Anfrage-Teilstueck.
+Uhr g_arbeit, g_teil;
+
 uint32_t lcg_zustand = 0x9E3779B9u;
 uint32_t lcg() { return lcg_zustand = lcg_zustand * 1664525u + 1013904223u; }
 
@@ -85,9 +89,11 @@ void UhrBuch::merke(const uint8_t u[6], uint32_t nr, uint32_t zeit, uint32_t jet
     e->bits = 0;
     e->zeit = 0;
     e->luecke_seit = 0;
+    e->geaendert = false;
   }
   if (zeit > e->zeit) e->zeit = zeit;
   if (nr <= e->bis) return;
+  uint32_t vorher = e->bis;
   uint32_t d = nr - e->bis - 1;  // Bit d = Nummer bis + 1 + d
   if (d >= 64) {                 // weit voraus: Fenster verschieben, aeltere Luecke aufgeben
     e->bis = nr - 64;
@@ -103,6 +109,21 @@ void UhrBuch::merke(const uint8_t u[6], uint32_t nr, uint32_t zeit, uint32_t jet
     e->luecke_seit = 0;
   else if (!e->luecke_seit)
     e->luecke_seit = jetzt_ms | 1;
+  if (e->bis != vorher) e->geaendert = true;
+}
+
+int UhrBuch::geaenderte_holen(Uhr::E* out, int max) {
+  int k = 0;
+  for (int i = 0; i < n_; i++) {
+    if (!e_[i].geaendert) continue;
+    e_[i].geaendert = false;
+    if (k < max && e_[i].bis) {
+      memcpy(out[k].u, e_[i].u, 6);
+      out[k].nr = e_[i].bis;
+      k++;
+    }
+  }
+  return k;
 }
 
 uint32_t UhrBuch::lueckenlos(const uint8_t u[6]) const {
@@ -133,6 +154,7 @@ int UhrBuch::luecken_schliessen(uint32_t jetzt_ms, uint32_t frist_ms) {
     e.bis += (uint32_t)hoechstes_bit(e.bits) + 1;
     e.bits = 0;
     e.luecke_seit = 0;
+    e.geaendert = true;
     k++;
   }
   return k;
@@ -244,7 +266,6 @@ void Abgleich::begin(const uint8_t ich[6], const AbgleichParams& p, UhrBuch* buc
   unix_ = unix;
   nl_.begin(quelle);
   set_params(p);
-  vorher_.n = 0;
   // Start: zuerst den Altbestand erfragen (Anfrage nach kurzer Zufallszeit), Trickle mit kurzem Abschnitt
   anfrage_geplant_ = true;
   anfrage_um_ = jetzt + p_.neu_max_ms + zufall(p_.anfrage_warte_ms);
@@ -315,15 +336,13 @@ bool Abgleich::bremse(const uint8_t absender[6], bool anfrage, uint32_t summe, u
 }
 
 void Abgleich::hallo_senden(uint32_t jetzt) {
-  static Uhr u;  // 641 B, nicht auf dem Stapel
+  Uhr& u = g_arbeit;
   eigene_uhr(u);
   Hallo h;
   memcpy(h.absender, ich_, 6);
   h.summe = uhr_summe(u);
   h.anzahl = (uint8_t)(u.n > 255 ? 255 : u.n);
-  for (int i = 0; i < u.n && h.k < kHalloNeuMax; i++)
-    if (u.e[i].nr > vorher_.wert(u.e[i].u)) h.neu[h.k++] = u.e[i];
-  vorher_ = u;
+  if (buch_) h.k = (uint8_t)buch_->geaenderte_holen(h.neu, kHalloNeuMax);   // zuletzt geaenderte Urspruenge
   uint8_t r[64];
   size_t n = hallo2_kodieren(h, r, sizeof r);
   if (n) {
@@ -334,7 +353,7 @@ void Abgleich::hallo_senden(uint32_t jetzt) {
 }
 
 void Abgleich::anfrage_senden() {
-  static Uhr u;
+  Uhr& u = g_arbeit;
   eigene_uhr(u);
   uint8_t teile = anfrage2_teile(u);
   uint8_t r[kRahmenMax];
@@ -351,7 +370,7 @@ void Abgleich::empfangen(const uint8_t* p, size_t n, uint32_t jetzt) {
     if (eintrag_lesen(p, n, e)) nl_.gehoert(e.ursprung, e.nr, jetzt);
     return;
   }
-  static Uhr meine;
+  Uhr& meine = g_arbeit;
   Hallo h;
   if (hallo2_lesen(p, n, h)) {
     if (!memcmp(h.absender, ich_, 6)) return;
@@ -371,49 +390,50 @@ void Abgleich::empfangen(const uint8_t* p, size_t n, uint32_t jetzt) {
     return;
   }
   uint8_t abs[6], teil, teile;
-  static Uhr teiluhr;
+  Uhr& teiluhr = g_teil;
   if (!anfrage2_lesen(p, n, abs, &teil, &teile, teiluhr) || !memcmp(abs, ich_, 6)) return;
-  // Teile je Absender zusammensetzen
-  Sammler* s = nullptr;
-  for (Sammler& k : sammler_)
-    if (k.belegt && !memcmp(k.absender, abs, 6)) s = &k;
-  if (!s)
-    for (Sammler& k : sammler_)
-      if (!k.belegt || (int32_t)(jetzt - k.seit) > (int32_t)p_.sammel_ms) {
-        s = &k;
-        break;
-      }
-  if (!s) return;
-  if (!s->belegt || s->teile != teile) {
-    s->belegt = true;
-    memcpy(s->absender, abs, 6);
-    s->teile = teile;
-    s->da = 0;
-    s->seit = jetzt;
-    s->uhr.n = 0;
+  if (teile == 1) {  // Normalfall (bis 20 Urspruenge): ohne Sammler
+    anfrage_verarbeiten(abs, teiluhr, jetzt);
+    return;
   }
-  for (int i = 0; i < teiluhr.n; i++) s->uhr.setzen(teiluhr.e[i].u, teiluhr.e[i].nr);
-  s->da |= (uint8_t)(1u << teil);
-  if (s->da != (uint8_t)((1u << teile) - 1)) return;
-  s->belegt = false;
+  Sammler& s = sammler_;
+  bool fremd = s.belegt && memcmp(s.absender, abs, 6);
+  if (fremd && (int32_t)(jetzt - s.seit) <= (int32_t)p_.sammel_ms) return;  // belegt: der andere fragt spaeter erneut
+  if (!s.belegt || fremd || s.teile != teile) {
+    s.belegt = true;
+    memcpy(s.absender, abs, 6);
+    s.teile = teile;
+    s.da = 0;
+    s.seit = jetzt;
+    s.uhr.n = 0;
+  }
+  for (int i = 0; i < teiluhr.n; i++) s.uhr.setzen(teiluhr.e[i].u, teiluhr.e[i].nr);
+  s.da |= (uint8_t)(1u << teil);
+  if (s.da != (uint8_t)((1u << teile) - 1)) return;
+  s.belegt = false;
+  anfrage_verarbeiten(s.absender, s.uhr, jetzt);
+}
+
+void Abgleich::anfrage_verarbeiten(const uint8_t absender[6], const Uhr& uhr, uint32_t jetzt) {
   st_.anfrage_rx++;
+  Uhr& meine = g_arbeit;
   eigene_uhr(meine);
-  bool gleich = uhr_summe(s->uhr) == uhr_summe(meine);
+  bool gleich = uhr_summe(uhr) == uhr_summe(meine);
   if (anfrage_geplant_ && gleich) {  // ein anderer hat schon denselben Stand gefragt
     anfrage_geplant_ = false;
     st_.unterdrueckt++;
   }
   // Hat der Fragende etwas, das mir fehlt? Dann auch selbst fragen (er liefert dann)
   bool mir_fehlt = false;
-  for (int i = 0; i < s->uhr.n && !mir_fehlt; i++)
-    if (s->uhr.e[i].nr > meine.wert(s->uhr.e[i].u)) mir_fehlt = true;
+  for (int i = 0; i < uhr.n && !mir_fehlt; i++)
+    if (uhr.e[i].nr > meine.wert(uhr.e[i].u)) mir_fehlt = true;
   if (!gleich) abweichung(jetzt);
   if (mir_fehlt && !anfrage_geplant_) {
     anfrage_geplant_ = true;
     anfrage_um_ = jetzt + zufall(p_.anfrage_warte_ms);
   }
-  if (!gleich && !bremse(s->absender, true, uhr_summe(s->uhr), jetzt))  // je Absender hoechstens ein Nachliefern je Sperrzeit
-    nl_.auftrag(s->absender, s->uhr, p_.max_rahmen, jetzt, zufall(p_.liefer_warte_ms), p_.abstand_ms, kAnfrageR);
+  if (!gleich && !bremse(absender, true, uhr_summe(uhr), jetzt))  // dieselbe Anfrage hoechstens einmal je Sperrzeit
+    nl_.auftrag(absender, uhr, p_.max_rahmen, jetzt, zufall(p_.liefer_warte_ms), p_.abstand_ms, kAnfrageR);
 }
 
 void Abgleich::loop(uint32_t jetzt) {
