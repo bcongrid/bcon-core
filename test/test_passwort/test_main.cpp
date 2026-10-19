@@ -62,10 +62,31 @@ void test_grenzen() {
   TEST_ASSERT_FALSE(passwort::pruefen(lang, h));  // zu lang wird nicht einmal gerechnet
 }
 
+static int g_pausen = 0;
+static void zaehle() { g_pausen++; }
+
+// Pausen-Rueckruf: gleiches Ergebnis, alle kPauseAlle Runden ein Aufruf
+void test_pause() {
+  const uint8_t salz[16] = {1, 2, 3};
+  uint8_t a[32], b[32];
+  pbkdf2_sha256((const uint8_t*)"4711", 4, salz, 16, 1000, a, 32);
+  g_pausen = 0;
+  pbkdf2_sha256((const uint8_t*)"4711", 4, salz, 16, 1000, b, 32, zaehle);
+  TEST_ASSERT_EQUAL_MEMORY(a, b, 32);
+  TEST_ASSERT_EQUAL(9, g_pausen);  // Runden 100, 200 .. 900 (Runde 0 ist der erste Block)
+  passwort::Hash h;
+  TEST_ASSERT_TRUE(passwort::setzen("geheim-1234", salz, h, 300));
+  g_pausen = 0;
+  TEST_ASSERT_TRUE(passwort::pruefen("geheim-1234", h, zaehle));
+  TEST_ASSERT_EQUAL(2, g_pausen);
+  TEST_ASSERT_FALSE(passwort::pruefen("geheim-1235", h, zaehle));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_rfc7914);
   RUN_TEST(test_setzen_pruefen);
   RUN_TEST(test_grenzen);
+  RUN_TEST(test_pause);
   return UNITY_END();
 }

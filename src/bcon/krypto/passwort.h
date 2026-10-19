@@ -7,8 +7,12 @@
 
 namespace bcon {
 
+// Optionaler Pausen-Rueckruf alle kPauseAlle Runden (19.10.2026): Auf einem Kern (C3) rechnet ein hoeher priorisierter
+// Task (Webserver) sonst Sekunden am Stueck und die Hauptschleife steht; z. B. []{ vTaskDelay(1); }. Ergebnis unveraendert.
+using Pause = void (*)();
+constexpr uint32_t kPauseAlle = 100;
 void pbkdf2_sha256(const uint8_t* pw, size_t pw_n, const uint8_t* salz, size_t salz_n, uint32_t runden, uint8_t* out,
-                   size_t out_n);
+                   size_t out_n, Pause pause = nullptr);
 
 namespace passwort {
 
@@ -23,7 +27,7 @@ struct Hash {
 
 // salz: 16 Byte Zufall vom Aufrufer (esp_fill_random). false bei unzulaessiger Laenge.
 bool setzen(const char* pw, const uint8_t salz[16], Hash& h, uint32_t runden = kRunden);
-bool pruefen(const char* pw, const Hash& h);
+bool pruefen(const char* pw, const Hash& h, Pause pause = nullptr);
 inline bool gesetzt(const Hash& h) { return h.runden != 0; }
 
 }  // namespace passwort

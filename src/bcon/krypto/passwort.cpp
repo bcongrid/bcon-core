@@ -8,7 +8,7 @@
 namespace bcon {
 
 void pbkdf2_sha256(const uint8_t* pw, size_t pw_n, const uint8_t* salz, size_t salz_n, uint32_t runden, uint8_t* out,
-                   size_t out_n) {
+                   size_t out_n, Pause pause) {
   uint32_t block = 1;
   while (out_n) {
     uint8_t u[32], t[32];
@@ -23,6 +23,7 @@ void pbkdf2_sha256(const uint8_t* pw, size_t pw_n, const uint8_t* salz, size_t s
       hmac_sha256(pw, pw_n, u, 32, v);
       memcpy(u, v, 32);
       for (int k = 0; k < 32; ++k) t[k] ^= u[k];
+      if (pause && i % kPauseAlle == 0) pause();
     }
     size_t n = out_n < 32 ? out_n : 32;
     memcpy(out, t, n);
@@ -45,12 +46,12 @@ bool setzen(const char* pw, const uint8_t salz[16], Hash& h, uint32_t runden) {
   return true;
 }
 
-bool pruefen(const char* pw, const Hash& h) {
+bool pruefen(const char* pw, const Hash& h, Pause pause) {
   if (!gesetzt(h)) return false;
   size_t n = strlen(pw);
   if (n == 0 || n > kMaxLaenge) return false;
   uint8_t w[32];
-  pbkdf2_sha256(reinterpret_cast<const uint8_t*>(pw), n, h.salz, 16, h.runden, w, 32);
+  pbkdf2_sha256(reinterpret_cast<const uint8_t*>(pw), n, h.salz, 16, h.runden, w, 32, pause);
   bool ok = gleich_ct(w, h.wert, 32);
   nullen(w, sizeof w);
   return ok;
