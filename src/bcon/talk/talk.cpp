@@ -7,6 +7,7 @@
 #include "../daten/base64.h"
 #include "../daten/json_lite.h"
 #include "../nostr/nip44.h"
+#include "../nostr/nostr_event.h"
 #include "../nostr/region.h"
 #include "../krypto/schnorr.h"
 
@@ -700,11 +701,6 @@ size_t nostr_event(const NostrTeil& t, const uint8_t sk[32], void (*zufall)(uint
   const uint8_t* d = t.kompakt + (size_t)t.teil * kNostrTeil;
   size_t dn = t.kompakt_n - (size_t)t.teil * kNostrTeil;
   if (dn > kNostrTeil) dn = kNostrTeil;
-  uint8_t pk33[33];
-  if (!pubkey33(sk, pk33)) return 0;
-  char pkh[65];
-  hex(pk33 + 1, 32, pkh);
-
   // Inhalt (Base64 bzw. NIP-44-Nutzlast) im ersten Teil des Arbeitspuffers, Serialisierung dahinter
   char* inhalt = reinterpret_cast<char*>(arbeit);
   const size_t inhalt_cap = 2816;
@@ -722,39 +718,44 @@ size_t nostr_event(const NostrTeil& t, const uint8_t sk[32], void (*zufall)(uint
   }
   if (!il) return 0;
 
-  char tags[480];
+  // Tags strukturiert fuer den gemeinsamen Eventbau (nostr/nostr_event, „ein Kern“ K5, 19.10.2026): vorher eigene
+  // Serialisierung per snprintf. Gleiche Reihenfolge wie zuvor: talk, alt, dann p oder die PLZ-Labels (L + l je Stufe).
   uint64_t kenn = nostr_kennung(t.kompakt, t.kompakt_n);
-  int tl = snprintf(tags, sizeof tags, "[[\"talk\",\"%08lx%08lx\",\"%u\",\"%u\"],[\"alt\",\"b:con-Sprechfunk\"]",
-                    (unsigned long)(kenn >> 32), (unsigned long)(kenn & 0xffffffffu), t.teil, anzahl);
+  char kennh[17], teilh[4], anzh[4], anh[65];
+  snprintf(kennh, sizeof kennh, "%08lx%08lx", (unsigned long)(kenn >> 32), (unsigned long)(kenn & 0xffffffffu));
+  snprintf(teilh, sizeof teilh, "%u", t.teil);
+  snprintf(anzh, sizeof anzh, "%u", anzahl);
+  NostrTag tags[3 + region::kMax];
+  char stufe[region::kMax][region::kMax + 1];
+  size_t nt = 0;
+  tags[nt++] = {{"talk", kennh, teilh, anzh}, 4};
+  tags[nt++] = {{"alt", "b:con-Sprechfunk"}, 2};
   if (t.an) {
-    char anh[65];
     hex(t.an, 32, anh);
-    tl += snprintf(tags + tl, sizeof tags - tl, ",[\"p\",\"%s\"]", anh);
+    tags[nt++] = {{"p", anh}, 2};
   } else if (t.region && *t.region) {
-    tags[tl++] = ',';
-    size_t ll = region::labels(t.region, strlen(t.region), tags + tl, sizeof tags - tl - 2);
-    if (!ll) return 0;
-    tl += (int)ll;
+    size_t rl = strlen(t.region);
+    if (!region::gueltig(t.region, rl)) return 0;
+    tags[nt++] = {{"L", region::kNamensraum}, 2};
+    for (size_t st = 2; st <= rl; ++st) {
+      memcpy(stufe[st - 2], t.region, st);
+      stufe[st - 2][st] = 0;
+      tags[nt++] = {{"l", stufe[st - 2], region::kNamensraum}, 3};
+    }
   }
-  if (tl + 2 > (int)sizeof tags) return 0;
-  tags[tl++] = ']', tags[tl] = 0;
-
-  int sn = snprintf(ser, ser_cap, "[0,\"%s\",%lu,%lu,%s,\"%s\"]", pkh, (unsigned long)t.zeit,
-                    (unsigned long)kNostrArt, tags, inhalt);
-  if (sn <= 0 || (size_t)sn >= ser_cap) return 0;
-  uint8_t id[32], sig[64], aux[32];
-  sha256(ser, sn, id);
+  if (il >= inhalt_cap) return 0;
+  inhalt[il] = 0;
+  NostrEvent ev;
+  ev.created_at = t.zeit;
+  ev.kind = kNostrArt;
+  ev.tags = tags;
+  ev.ntags = nt;
+  ev.content = inhalt;
+  uint8_t aux[32];
   zufall(aux, 32);
-  if (!schnorr_signieren(sk, id, aux, sig)) return 0;
-  char idh[65], sigh[129];
-  hex(id, 32, idh);
-  hex(sig, 64, sigh);
-  int n = snprintf(out, cap,
-                   "{\"id\":\"%s\",\"pubkey\":\"%s\",\"created_at\":%lu,\"kind\":%lu,\"tags\":%s,\"content\":\"%s\","
-                   "\"sig\":\"%s\"}",
-                   idh, pkh, (unsigned long)t.zeit, (unsigned long)kNostrArt, tags, inhalt, sigh);
-  if (n <= 0 || (size_t)n >= cap || (size_t)n > kNostrEventMax) return 0;
-  return (size_t)n;
+  size_t n = nostr_event_bauen(sk, ev, aux, out, cap);
+  if (!n || n > kNostrEventMax) return 0;
+  return n;
 }
 
 long nostr_teil_lesen(const char* json, size_t n, const uint8_t* sk_eigen, NostrTeilInfo& info, uint8_t* out,
