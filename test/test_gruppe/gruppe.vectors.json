@@ -1,0 +1,41 @@
+{
+ "salz": "bcon-gruppe1",
+ "runden": 200000,
+ "faelle": [
+  {
+   "was": "Beispiel aus test_netz_gruppe.mjs",
+   "passwort_hex": "446572204b61746572207369747a74206175662064656d2044616368",
+   "nfc_hex": "446572204b61746572207369747a74206175662064656d2044616368",
+   "ck": "651eb0b16b30205e675329bcc06c3a335c5d02e0c1ca687bff49a70ed3c6972b",
+   "kennung": "6b224aa5178b1df7"
+  },
+  {
+   "was": "Grossschreibung zaehlt",
+   "passwort_hex": "646572204b61746572207369747a74206175662064656d2044616368",
+   "nfc_hex": "646572204b61746572207369747a74206175662064656d2044616368",
+   "ck": "c205ce7bb107e109fde17b4d804ce6f9daf9905386811323617a4860a9ee07bb",
+   "kennung": "c349b79a3914e1e6"
+  },
+  {
+   "was": "Umlaut zusammengesetzt (NFC)",
+   "passwort_hex": "4772c3bcc39f6520617573203130313135",
+   "nfc_hex": "4772c3bcc39f6520617573203130313135",
+   "ck": "fe2a6afd84b208623b4b5ca8729a7fcd59ef204bb6a02df0d374c41c016ff0e8",
+   "kennung": "f4f4d7d3a12a945d"
+  },
+  {
+   "was": "Umlaut zerlegt (NFD) -> gleich wie NFC",
+   "passwort_hex": "477275cc88c39f6520617573203130313135",
+   "nfc_hex": "4772c3bcc39f6520617573203130313135",
+   "ck": "fe2a6afd84b208623b4b5ca8729a7fcd59ef204bb6a02df0d374c41c016ff0e8",
+   "kennung": "f4f4d7d3a12a945d"
+  },
+  {
+   "was": "kurz",
+   "passwort_hex": "78",
+   "nfc_hex": "78",
+   "ck": "c47cffdb744d487ea79959d12762f217f5d4a11c90817998382237f772c855eb",
+   "kennung": "d5acf1155d2583f1"
+  }
+ ]
+}
