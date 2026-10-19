@@ -63,5 +63,17 @@ bool herkunft_eigen(const Anfrage& a, bool tls);
 // Ende des HTTP-Kopfs (Position nach "\r\n\r\n") oder 0, wenn noch nicht vollstaendig.
 size_t kopf_ende(const char* p, size_t n);
 
+// ws:// bzw. wss://-Adresse zerlegen (Client). IPv6-Literale in Klammern: wss://[2a02::1]:8443/pfad.
+//   host: ohne Klammern (fuer DNS/connect und die Zertifikatspruefung), host_kopf: fuer den Host-Kopf (mit Klammern
+//   bei IPv6), port: Standard 80 bzw. 443, pfad: mindestens "/". false: kein ws(s), Host leer/zu lang, Port ungueltig.
+struct Url {
+  bool tls = false;
+  char host[64] = "";
+  char host_kopf[68] = "";
+  uint16_t port = 0;
+  char pfad[96] = "/";
+};
+bool url_zerlegen(const char* url, Url& u);
+
 }  // namespace ws
 }  // namespace bcon

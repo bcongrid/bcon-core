@@ -1,6 +1,7 @@
 #include "ws.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../daten/base64.h"
@@ -113,6 +114,59 @@ size_t kopf_bauen(uint8_t out[10], uint8_t op, uint64_t laenge) {
   out[1] = 127;
   for (int i = 0; i < 8; ++i) out[2 + i] = uint8_t(laenge >> (56 - 8 * i));
   return 10;
+}
+
+bool url_zerlegen(const char* url, Url& u) {
+  u = Url{};
+  if (!url) return false;
+  const char* h;
+  if (!strncmp(url, "wss://", 6)) u.tls = true, h = url + 6;
+  else if (!strncmp(url, "ws://", 5)) h = url + 5;
+  else return false;
+  const char* ende = h + strcspn(h, "/?#");  // Ende der Autoritaet
+  const char* hs = h;
+  const char* he;
+  const char* rest;
+  bool v6 = *h == '[';
+  if (v6) {
+    hs = h + 1;
+    he = static_cast<const char*>(memchr(hs, ']', static_cast<size_t>(ende - hs)));
+    if (!he) return false;
+    rest = he + 1;
+  } else {
+    he = static_cast<const char*>(memchr(hs, ':', static_cast<size_t>(ende - hs)));
+    if (!he) he = ende;
+    rest = he;
+  }
+  size_t hl = static_cast<size_t>(he - hs);
+  if (!hl || hl >= sizeof u.host) return false;
+  memcpy(u.host, hs, hl);
+  u.host[hl] = 0;
+  snprintf(u.host_kopf, sizeof u.host_kopf, v6 ? "[%s]" : "%s", u.host);
+  u.port = u.tls ? 443 : 80;
+  if (rest < ende) {
+    if (*rest != ':' || rest + 1 == ende) return false;
+    unsigned long p = 0;
+    for (const char* c = rest + 1; c < ende; ++c) {
+      if (*c < '0' || *c > '9') return false;
+      p = p * 10 + static_cast<unsigned long>(*c - '0');
+      if (p > 65535) return false;
+    }
+    if (!p) return false;
+    u.port = static_cast<uint16_t>(p);
+    if (u.port != (u.tls ? 443 : 80)) {  // Host-Kopf mit Port, wenn nicht Standard
+      size_t k = strlen(u.host_kopf);
+      snprintf(u.host_kopf + k, sizeof u.host_kopf - k, ":%u", static_cast<unsigned>(u.port));
+    }
+  }
+  if (*ende == '/') {
+    size_t pl = strlen(ende);
+    if (pl >= sizeof u.pfad) return false;
+    memcpy(u.pfad, ende, pl + 1);
+  } else if (*ende == '?') {
+    snprintf(u.pfad, sizeof u.pfad, "/%s", ende);
+  }
+  return true;
 }
 
 size_t kopf_ende(const char* p, size_t n) {

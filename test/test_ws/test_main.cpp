@@ -177,6 +177,41 @@ void test_herkunft_eigen() {
   TEST_ASSERT_FALSE(ws::herkunft_eigen(a, true));  // Origin ohne Host: ablehnen
 }
 
+
+void test_url() {
+  ws::Url u;
+  TEST_ASSERT_TRUE(ws::url_zerlegen("wss://relay.example.org/", u));
+  TEST_ASSERT_TRUE(u.tls);
+  TEST_ASSERT_EQUAL_STRING("relay.example.org", u.host);
+  TEST_ASSERT_EQUAL_STRING("relay.example.org", u.host_kopf);
+  TEST_ASSERT_EQUAL(443, u.port);
+  TEST_ASSERT_EQUAL_STRING("/", u.pfad);
+  TEST_ASSERT_TRUE(ws::url_zerlegen("ws://192.0.2.121", u));
+  TEST_ASSERT_FALSE(u.tls);
+  TEST_ASSERT_EQUAL(80, u.port);
+  TEST_ASSERT_EQUAL_STRING("/", u.pfad);
+  TEST_ASSERT_TRUE(ws::url_zerlegen("ws://host:7777/b?x=1", u));
+  TEST_ASSERT_EQUAL_STRING("host", u.host);
+  TEST_ASSERT_EQUAL_STRING("host:7777", u.host_kopf);
+  TEST_ASSERT_EQUAL(7777, u.port);
+  TEST_ASSERT_EQUAL_STRING("/b?x=1", u.pfad);
+  TEST_ASSERT_TRUE(ws::url_zerlegen("wss://[2001:db8::1]/", u));
+  TEST_ASSERT_EQUAL_STRING("2001:db8::1", u.host);
+  TEST_ASSERT_EQUAL_STRING("[2001:db8::1]", u.host_kopf);
+  TEST_ASSERT_EQUAL(443, u.port);
+  TEST_ASSERT_TRUE(ws::url_zerlegen("wss://[::1]:8443/b", u));
+  TEST_ASSERT_EQUAL_STRING("::1", u.host);
+  TEST_ASSERT_EQUAL_STRING("[::1]:8443", u.host_kopf);
+  TEST_ASSERT_EQUAL(8443, u.port);
+  TEST_ASSERT_EQUAL_STRING("/b", u.pfad);
+  TEST_ASSERT_FALSE(ws::url_zerlegen("http://host/", u));
+  TEST_ASSERT_FALSE(ws::url_zerlegen("ws://", u));
+  TEST_ASSERT_FALSE(ws::url_zerlegen("ws://[::1/", u));       // Klammer offen
+  TEST_ASSERT_FALSE(ws::url_zerlegen("ws://host:abc/", u));   // Port keine Zahl
+  TEST_ASSERT_FALSE(ws::url_zerlegen("ws://host:70000/", u)); // Port zu gross
+  TEST_ASSERT_FALSE(ws::url_zerlegen("ws://host:/", u));      // Port leer
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_sha1);
@@ -186,5 +221,6 @@ int main() {
   RUN_TEST(test_kopf_bauen);
   RUN_TEST(test_anfrage);
   RUN_TEST(test_herkunft_eigen);
+  RUN_TEST(test_url);
   return UNITY_END();
 }

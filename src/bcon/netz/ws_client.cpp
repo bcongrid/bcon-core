@@ -1,5 +1,6 @@
 #ifdef ARDUINO
 #include "ws_client.h"
+#include "ws.h"
 
 #include <Arduino.h>
 #include <esp_random.h>
@@ -55,19 +56,13 @@ bool WsClient::raw_write(const uint8_t* p, size_t n) {
 
 bool WsClient::open(const char* url, uint32_t timeout_ms) {
   close();
-  bool tls = strncmp(url, "wss://", 6) == 0;
-  if (!tls && strncmp(url, "ws://", 5) != 0) return false;
-  const char* h = url + (tls ? 6 : 5);
-  const char* slash = strchr(h, '/');
-  const char* colon = strchr(h, ':');
-  if (colon && slash && colon > slash) colon = nullptr;
-  char host[96];
-  size_t hl = (colon ? colon : slash ? slash : h + strlen(h)) - h;
-  if (hl == 0 || hl >= sizeof host) return false;
-  memcpy(host, h, hl);
-  host[hl] = 0;
-  uint16_t port = colon ? static_cast<uint16_t>(atoi(colon + 1)) : (tls ? 443 : 80);
-  const char* path = slash ? slash : "/";
+  // Adresse zerlegen ueber bcon-core ws::url_zerlegen (nativ getestet, mit IPv6-Literalen [..], 19.10.2026)
+  ws::Url u;
+  if (!ws::url_zerlegen(url, u)) return false;
+  bool tls = u.tls;
+  const char* host = u.host;
+  uint16_t port = u.port;
+  const char* path = u.pfad;
   tls_on_ = tls;
   if (tls) {
     if (!tls_.connect(host, port, timeout_ms)) return false;
@@ -84,7 +79,7 @@ bool WsClient::open(const char* url, uint32_t timeout_ms) {
   int n = snprintf(req, sizeof req,
                    "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                    "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: bcon-mbs\r\n\r\n",
-                   path, host, k64);
+                   path, u.host_kopf, k64);
   if (n <= 0 || !raw_write(reinterpret_cast<uint8_t*>(req), n)) {
     close();
     return false;
