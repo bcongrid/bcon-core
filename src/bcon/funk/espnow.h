@@ -36,7 +36,7 @@ struct EspNowFrame {
 };
 
 struct EspNowConfig {
-  uint8_t channel = 1;     // Mesh-Kanal (Box: 1)
+  uint8_t channel = 1;     // Mesh-Kanal (Box: 1); 0 = aktueller Kanal (folgt dem AP der STA, Funkbruecke)
   uint8_t queue_len = 10;  // Empfangs-Queue (Box: 10)
   bool long_range = false; // WIFI_PROTOCOL_LR auf der STA + Rate LORA_250K fuer Broadcast
   bool allhoeren = false;  // STA empfaengt b/g/n + LR ab Start; Senden: long_range ? LR : 802.11b 1 Mbit/s
@@ -61,6 +61,7 @@ bool espnow_add_peer(const uint8_t mac[6]);
 EspNowStats espnow_stats();
 uint8_t espnow_channel();  // aktueller Kanal des Funkteils
 // true, wenn die Station verbunden ist und ihr Kanal vom Mesh-Kanal abweicht (sta_channel optional).
+// Bei channel 0 gilt die Kanalregel: Insel, wenn der AP nicht auf kKanalMesh (1) steht.
 bool espnow_channel_island(uint8_t* sta_channel = nullptr);
 bool espnow_long_range();
 // Allhoeren: Sendeart zur Laufzeit umschalten (lr = true: 250 kbit/s LR, sonst 802.11b 1 Mbit/s), ohne Neustart.

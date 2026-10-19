@@ -1,4 +1,5 @@
 #include "espnow.h"
+#include "kanaele.h"
 
 namespace bcon {
 
@@ -132,7 +133,7 @@ bool espnow_channel_island(uint8_t* sta_channel) {
   wifi_ap_record_t ap;
   if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return false;  // STA nicht verbunden
   if (sta_channel) *sta_channel = ap.primary;
-  return ap.primary != g_cfg.channel;
+  return ap.primary != (g_cfg.channel ? g_cfg.channel : kKanalMesh);  // 0 = aktueller Kanal: Kanalregel
 }
 
 bool espnow_long_range() { return g_cfg.allhoeren ? g_sende_lr : g_cfg.long_range; }
