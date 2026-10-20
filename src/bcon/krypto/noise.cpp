@@ -52,10 +52,15 @@ bool entschl(const uint8_t k[32], uint64_t n, const uint8_t* ad, size_t ad_n, co
   return aead_oeffnen(k, no, ad, ad_n, ct, len, ct + len, out);
 }
 
+// Gemeinsamer Anfang aller Muster: h = SHA-256(Protokollname) (Namen > 32 B), ck = h, Prolog einmischen.
+void anfang(uint8_t h[32], uint8_t ck[32], const char* protokoll, const uint8_t* prolog, size_t prolog_n) {
+  sha256(protokoll, strlen(protokoll), h);
+  memcpy(ck, h, 32);
+  mische(h, prolog, prolog_n);
+}
+
 void anfang(Handshake& hs) {
-  sha256(kProtokoll, sizeof kProtokoll - 1, hs.h);
-  memcpy(hs.ck, hs.h, 32);
-  mische(hs.h, reinterpret_cast<const uint8_t*>(kProlog), sizeof kProlog - 1);
+  anfang(hs.h, hs.ck, kProtokoll, reinterpret_cast<const uint8_t*>(kProlog), sizeof kProlog - 1);
 }
 
 void fertig(Handshake& hs, Sitzung& s) {
@@ -273,6 +278,59 @@ long dg_empfangen(Sitzung& s, const uint8_t* in, size_t n, uint8_t* out, size_t 
     s.dfenster |= 1ull << (s.dmax - 1 - z);
   }
   return static_cast<long>(len);
+}
+
+// ---------------------------------------------------------------- Muster X
+
+namespace {
+const char kProtokollX[] = "Noise_X_secp256k1_ChaChaPoly_SHA256";
+}  // namespace
+
+size_t x_schreiben(const uint8_t s_priv[32], const uint8_t rs_pub[33], const uint8_t e_priv[32], const uint8_t* prolog,
+                   size_t prolog_n, const uint8_t* m, size_t n, uint8_t* out, size_t cap) {
+  if (n > cap || cap - n < kXZusatz) return 0;
+  uint8_t h[32], ck[32], k[32], s_pub[33], dh[32];
+  if (!pubkey33(s_priv, s_pub) || !pubkey33(e_priv, out)) return 0;  // out[0..33] = e
+  anfang(h, ck, kProtokollX, prolog, prolog_n);
+  mische(h, rs_pub, 33);  // <- s
+  mische(h, out, 33);     // -> e
+  bool ok = ecdh_sha256(e_priv, rs_pub, dh);  // es
+  if (ok) {
+    hkdf2(ck, dh, 32, k);
+    verschl(k, 0, h, 32, s_pub, 33, out + 33);  // s
+    mische(h, out + 33, 33 + kTag);
+    ok = ecdh_sha256(s_priv, rs_pub, dh);  // ss
+  }
+  if (ok) {
+    hkdf2(ck, dh, 32, k);
+    verschl(k, 0, h, 32, m, n, out + 33 + 33 + kTag);  // Nutzlast
+  }
+  nullen(ck, sizeof ck), nullen(k, sizeof k), nullen(dh, sizeof dh);
+  return ok ? kXZusatz + n : 0;
+}
+
+long x_lesen(const uint8_t s_priv[32], const uint8_t* prolog, size_t prolog_n, const uint8_t* in, size_t n, uint8_t* out,
+             size_t cap, uint8_t rs_out[33]) {
+  if (n < kXZusatz || n - kXZusatz > cap) return -1;
+  const size_t m = n - kXZusatz;
+  uint8_t h[32], ck[32], k[32], s_pub[33], rs[33], dh[32];
+  if (!pubkey33(s_priv, s_pub)) return -1;
+  anfang(h, ck, kProtokollX, prolog, prolog_n);
+  mische(h, s_pub, 33);
+  mische(h, in, 33);
+  if (!ecdh_sha256(s_priv, in, dh)) return -1;  // e ist kein Punkt: offen sichtbar, verraet nichts
+  hkdf2(ck, dh, 32, k);
+  bool ok_s = entschl(k, 0, h, 32, in + 33, 33, rs);
+  mische(h, in + 33, 33 + kTag);
+  // Bei falschem Absenderteil mit e weiterrechnen: gleicher Aufwand wie bei falscher Nutzlast.
+  bool ok_ss = ecdh_sha256(s_priv, ok_s ? rs : in, dh);
+  hkdf2(ck, dh, 32, k);
+  bool ok_m = entschl(k, 0, h, 32, in + 33 + 33 + kTag, m, out);
+  bool ok = ok_s & ok_ss & ok_m;
+  if (ok) memcpy(rs_out, rs, 33);
+  else memset(out, 0, m);
+  nullen(ck, sizeof ck), nullen(k, sizeof k), nullen(dh, sizeof dh), nullen(rs, sizeof rs);
+  return ok ? static_cast<long>(m) : -1;
 }
 
 }  // namespace noise

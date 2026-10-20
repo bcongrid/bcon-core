@@ -22,5 +22,8 @@ bool ecdh_x(const uint8_t sk[32], const uint8_t pk_xonly[32], uint8_t x_out[32])
 bool ecdh_sha256(const uint8_t sk[32], const uint8_t pk33[33], uint8_t out[32]);
 // Oeffentlicher Schluessel komprimiert (33 B) zu sk. false bei ungueltigem sk.
 bool pubkey33(const uint8_t sk[32], uint8_t pk33[33]);
+// Privater Schluessel, dessen Punkt gerades y hat (BIP-340/lift_x): sk selbst oder n - sk. Fuer Noise mit x-only-
+// Nostr-Schluesseln (bcon-mail §4a): der Empfaenger rechnet mit sk_out gegen 02‖x. false bei ungueltigem sk.
+bool privkey_gerade(const uint8_t sk[32], uint8_t sk_out[32]);
 
 }  // namespace bcon

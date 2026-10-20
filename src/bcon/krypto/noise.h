@@ -14,6 +14,8 @@
 //     vorn (auch als AD), Inhalt + 16 B; Empfaenger mit Wiederholungsfenster (64, wie WireGuard). Eigene, aus der
 //     Sitzung abgeleitete Schluessel, damit Strom und Datagramm nie dieselbe Nonce nutzen.
 // Schluessel komprimiert (33 B). ECDH = SHA-256 ueber den komprimierten gemeinsamen Punkt (libsecp-Standard).
+// Zweites Muster (20.10.2026, bcon-mail SPEZ §4a): Noise_X_secp256k1_ChaChaPoly_SHA256 fuer Einweg-Nachrichten mit
+// versiegeltem Absender, gleicher Handschlag-Kern (mische/HKDF/AEAD), eigener Prolog. Siehe x_schreiben/x_lesen.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -71,6 +73,23 @@ bool strom_inhalt(Sitzung& s, const uint8_t* in, size_t n, uint8_t* out);
 size_t dg_senden(Sitzung& s, const uint8_t* m, size_t n, uint8_t* out, size_t cap);  // kDgKopf + n + kTag
 // Liefert die Inhaltslaenge oder -1 (falsch, zu kurz, Wiederholung, zu alt). Ein abgelehntes Paket aendert nichts.
 long dg_empfangen(Sitzung& s, const uint8_t* in, size_t n, uint8_t* out, size_t cap);
+
+// ---- Muster X (Einweg, keine Antwort): Noise_X_secp256k1_ChaChaPoly_SHA256
+//   <- s                    statischer Schluessel des Empfaengers vorab bekannt
+//   -> e, es, s, ss         danach die Nutzlast in derselben Nachricht
+// Nachricht: e (33) ‖ s des Absenders verschluesselt (33 + 16) ‖ Nutzlast verschluesselt (n + 16).
+// Der Prolog bindet Aussenfelder (bcon-mail: "bcon-mail-v1" ‖ Aussenkopf).
+constexpr size_t kXZusatz = 33 + 33 + kTag + kTag;  // 98
+
+// e_priv: fluechtiger Schluessel (32 B Zufall, nur fuer Tests fest). Liefert kXZusatz + n oder 0 (ungueltiger Schluessel,
+// Puffer zu klein).
+size_t x_schreiben(const uint8_t s_priv[32], const uint8_t rs_pub[33], const uint8_t e_priv[32], const uint8_t* prolog,
+                   size_t prolog_n, const uint8_t* m, size_t n, uint8_t* out, size_t cap);
+// s_priv: eigener Schluessel; sein komprimierter Punkt muss der sein, an den geschrieben wurde. Liefert die Laenge der
+// Nutzlast oder -1. Beide Tags werden immer gerechnet; ob der Absender- oder der Nutzlastteil falsch war, ist von aussen
+// nicht unterscheidbar. Bei -1 ist out (n - kXZusatz Byte) genullt. rs_out: statischer Schluessel des Absenders.
+long x_lesen(const uint8_t s_priv[32], const uint8_t* prolog, size_t prolog_n, const uint8_t* in, size_t n, uint8_t* out,
+             size_t cap, uint8_t rs_out[33]);
 
 }  // namespace noise
 }  // namespace bcon

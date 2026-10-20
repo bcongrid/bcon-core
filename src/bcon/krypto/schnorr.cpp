@@ -62,4 +62,11 @@ bool pubkey33(const uint8_t sk[32], uint8_t pk33[33]) {
          secp256k1_ec_pubkey_serialize(ctx(), pk33, &n, &pk, SECP256K1_EC_COMPRESSED) && n == 33;
 }
 
+bool privkey_gerade(const uint8_t sk[32], uint8_t sk_out[32]) {
+  uint8_t pk[33];
+  if (!pubkey33(sk, pk)) return false;
+  for (int i = 0; i < 32; ++i) sk_out[i] = sk[i];
+  return pk[0] == 0x02 || secp256k1_ec_seckey_negate(ctx(), sk_out);
+}
+
 }  // namespace bcon
