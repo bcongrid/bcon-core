@@ -2,7 +2,7 @@
 
 **Regel:** Neue Nummern werden **nur hier** vergeben. Gepflegt von der Konzept-Sitzung (Koordination). Wer eine Nummer braucht, trägt sie als „reserviert“ ein bzw. fragt dort an.
 **Bereiche (NIP-01):** 1000–9999 normal (gespeichert), 10000–19999 ersetzbar (eine je Schlüssel), 20000–29999 flüchtig, 30000–39999 ersetzbar mit `d`-Tag.
-**Stand:** 19.10.2026 (Check-in-`d` geändert)
+**Stand:** 20.10.2026 (Lage 34433 festgelegt)
 
 ## Standard-Arten, die wir nutzen
 | Art | Name | Nutzung bei b:con |
@@ -32,7 +32,7 @@
 | 14404 | BBS-Meldung (KEY-Advert) | ersetzbar | Station (läuft aus) | bcon-mbs |
 | 34420 | LoRa-Postfach-Eintrag (`d` = `mt:!…`/`mc:…`, vom Funknoten signiert) | ersetzbar mit d | Funknoten, Relay | SPEZ bcon-mail §3a (vorläufig) |
 | 34431 | Check-in (`d` = `<plz5>-<ursprung>-<nr>`, ≤ 7 Tage; die Box signiert alle Check-ins ihrer Besucher mit einem Schlüssel, mit `d` = PLZ bliebe je Box und PLZ nur der letzte) | ersetzbar mit d | Box, Relay | core `bau_checkin` (4232eef), Box 242e225 (bQ Art 'C' vor bC), Relay nimmt an (Nutzerin 19.10.) |
-| 34433 | Lage (`d` = PLZ) | ersetzbar mit d | Box, Relay | **reserviert 18.10.** |
+| 34433 | **Lage** (eine je Box): `d` = PLZ, `expiration` +7 Tage, `L bcon.plz` + `l` DE…DE1011 (alle Stufen), `ort`/`op` nur falls gesetzt, `lage` ≤ 8 × [kategorie, datum, text ≤ 100 B] neueste zuerst, `technik` × 7 [uplink, nachbarn, eintraege, checkins, heap_kb, laufzeit_h, version]; content „Lage b:con-box <plz> …“ | ersetzbar mit d | Box, Relay | Box 65d4c52 („Lageliste + Box-Technik“, Nutzerin 19.10.); Annahme nur mit Freischaltung (angemeldeter Bote) |
 
 ## Annahme an b:con-Relays (Entscheidung der Nutzerin 18.10., umgesetzt in bcon-relay)
 - **Ohne Freischaltung** (wie 4424): 4432 Vermisst, 4433 Warnung, 4434 Pinnwand, 4435 Pinnwand-Folge, 34431 Check-in, 5 Löschen.
