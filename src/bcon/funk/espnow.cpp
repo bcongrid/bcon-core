@@ -20,6 +20,7 @@ namespace bcon {
 
 namespace {
 QueueHandle_t g_q = nullptr;
+bool g_gestartet = false;  // espnow_begin erfolgreich (vorher kein esp_now_send: Absturz, T-Beam ohne ESP-NOW)
 EspNowConfig g_cfg;
 volatile uint32_t g_rx = 0, g_ovf = 0, g_bad = 0, g_tx = 0, g_txerr = 0, g_ok = 0, g_fail = 0;
 const uint8_t kBcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -83,6 +84,7 @@ bool espnow_begin(const EspNowConfig& c) {
   esp_now_register_recv_cb(on_recv);
   esp_now_register_send_cb(on_sent);
   if (!add_peer(kBcast)) return false;
+  g_gestartet = true;
   if (c.allhoeren) {
     // Hotspot bleibt b/g/n (Handys), die STA (ESP-NOW) hoert b/g/n UND LR
     esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
@@ -106,7 +108,7 @@ bool espnow_poll(EspNowFrame& f) { return g_q && xQueueReceive(g_q, &f, 0) == pd
 bool espnow_add_peer(const uint8_t mac[6]) { return add_peer(mac); }
 
 bool espnow_send(const uint8_t* data, size_t len, const uint8_t* mac) {
-  if (!len || len > kEspNowMaxLen) return false;
+  if (!g_gestartet || !len || len > kEspNowMaxLen) return false;
   const uint8_t* to = mac ? mac : kBcast;
   if (mac && !add_peer(mac)) {
     g_txerr = g_txerr + 1;
@@ -144,6 +146,7 @@ void espnow_sende_lr(bool lr) {
 }
 
 bool espnow_send_beide(const uint8_t* data, size_t len) {
+  if (!g_gestartet) return false;
   if (!g_cfg.allhoeren) return espnow_send(data, len);
   uint32_t v = g_ok + g_fail;
   bool ok = espnow_send(data, len);  // zuerst in der eingestellten Art
