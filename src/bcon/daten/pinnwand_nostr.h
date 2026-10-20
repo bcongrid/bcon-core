@@ -65,6 +65,10 @@ bool siegel_pruefen(const EventBau& b, const uint8_t ursprung[6], const Siegel& 
 size_t event_json(const EventBau& b, const uint8_t ursprung[6], const Siegel& s, char* out, size_t cap,
                   uint8_t id_out[32] = nullptr);
 
+// bZ signieren bzw. pruefen (Format in pinnwand.h). zeit_pruefen: pk[0..6] == ursprung und Signatur gueltig.
+bool zeit_siegeln(const uint8_t sk[32], uint64_t zeit_ms, uint8_t guete, uint8_t stufe, Zeit& z);
+bool zeit_pruefen(const Zeit& z, const uint8_t pk[32]);
+
 // Rueckweg (Schritt 2b, 19.10.2026): Event-Objekt {...} vom Relay zurueck in Rahmen + Siegel. Nur das b:con-Format
 // oben: Aus den gelesenen Feldern wird das Event mit bau_eintrag/bau_checkin neu gebaut und die Signatur ueber die
 // neu gebildete ID geprueft; jede Abweichung (fremde/zusaetzliche Tags, andere Reihenfolge, ursprung != pubkey)

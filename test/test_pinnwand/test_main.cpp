@@ -8,6 +8,7 @@
 
 #include <bcon/daten/pinnwand.h>
 #include <bcon/daten/pinnwand_nostr.h>
+#include <bcon/krypto/schnorr.h>
 
 using namespace bcon::pinnwand;
 
@@ -640,6 +641,104 @@ static void test_funktest() {
   TEST_ASSERT_EQUAL(0, funktest_kodieren(f, r, sizeof r));   // Nummer 0 gibt es nicht
 }
 
+// bZ: Rahmen, Signatur
+static void test_zeit_rahmen() {
+  Zeit z;
+  TEST_ASSERT_TRUE(zeit_siegeln(kSk, 1792500000123ull, kGueteNtp, 1, z));
+  TEST_ASSERT_EQUAL_MEMORY(kUrs, z.ursprung, 6);
+  uint8_t r[100];
+  TEST_ASSERT_EQUAL(kZeitLen, zeit_kodieren(z, r, sizeof r));
+  const uint8_t kopf[19] = {'b', 'Z', 1, 0x7b, 0x65, 0x53, 0x59, 0xa1, 0x01, 0, 0, kGueteNtp, 1,
+                            0x84, 0xbf, 0x75, 0x62, 0x26, 0x2b};
+  TEST_ASSERT_EQUAL_MEMORY(kopf, r, 19);
+  TEST_ASSERT_EQUAL(kZeitR, rahmen_typ(r, kZeitLen));
+  Zeit g;
+  TEST_ASSERT_TRUE(zeit_lesen(r, kZeitLen, g));
+  TEST_ASSERT_TRUE(g.zeit_ms == 1792500000123ull);
+  uint8_t pk[32];
+  memcpy(pk, z.ursprung, 6);  // voller Schluessel aus kSk
+  uint8_t pk33[33];
+  TEST_ASSERT_TRUE(bcon::pubkey33(kSk, pk33));
+  TEST_ASSERT_TRUE(zeit_pruefen(g, pk33 + 1));
+  g.zeit_ms += 1000;  // verschoben: Signatur passt nicht
+  TEST_ASSERT_FALSE(zeit_pruefen(g, pk33 + 1));
+  g.zeit_ms -= 1000;
+  pk33[5] ^= 1;  // anderer Schluessel
+  TEST_ASSERT_FALSE(zeit_pruefen(g, pk33 + 1));
+  r[11] = 9;  // Guete unbekannt
+  TEST_ASSERT_FALSE(zeit_lesen(r, kZeitLen, g));
+  r[11] = kGueteNtp;
+  TEST_ASSERT_FALSE(zeit_lesen(r, kZeitLen - 1, g));
+}
+
+static Zeit zprobe(uint8_t id, uint64_t zeit_ms, uint8_t guete, uint8_t stufe) {
+  Zeit z;
+  z.zeit_ms = zeit_ms;
+  z.guete = guete;
+  z.stufe = stufe;
+  memset(z.ursprung, id, 6);
+  return z;
+}
+
+// Auswahl: (a) bekannt Stufe <= 1, (b) 3 bekannte einig, (c) fremde Mehrheit, LoRa, Wiederholung, Frische
+static void test_zeitwahl() {
+  const uint64_t T = 1792500000000ull;
+  uint64_t u = 0;
+  uint8_t g = 0, st = 0;
+  int q = 0;
+  {  // (a) eine bekannte NTP-Quelle Stufe 1, 5 s spaeter abgefragt
+    Zeitwahl w;
+    TEST_ASSERT_FALSE(w.ergebnis(1000, u));
+    TEST_ASSERT_TRUE(w.probe(zprobe(1, T, kGueteNtp, 1), true, 1000));
+    TEST_ASSERT_TRUE(w.ergebnis(6000, u, &g, &st, &q));
+    TEST_ASSERT_TRUE(u == T + 5000);
+    TEST_ASSERT_EQUAL(kGueteNtp, g);
+    TEST_ASSERT_EQUAL(2, st);
+    // GPS Stufe 0 schlaegt NTP
+    TEST_ASSERT_TRUE(w.probe(zprobe(2, T + 300, kGueteGps, 0), true, 1000));
+    TEST_ASSERT_TRUE(w.ergebnis(1000, u, &g, &st));
+    TEST_ASSERT_TRUE(u == T + 300);
+    TEST_ASSERT_EQUAL(kGueteGps, g);
+    TEST_ASSERT_EQUAL(1, st);
+    // Wiederholung: aelterer bZ derselben Quelle wird verworfen
+    TEST_ASSERT_FALSE(w.probe(zprobe(2, T + 100, kGueteGps, 0), true, 2000));
+    // nach 10 min veraltet
+    TEST_ASSERT_FALSE(w.ergebnis(1000 + Zeitwahl::kFrischMs + 1, u));
+  }
+  {  // (b) drei bekannte Stufe 2, einer weicht 1 min ab -> verworfen
+    Zeitwahl w;
+    w.probe(zprobe(1, T, kGueteNtp, 2), true, 1000);
+    w.probe(zprobe(2, T + 500, kGueteNtp, 2), true, 1000);
+    TEST_ASSERT_FALSE(w.ergebnis(1000, u));  // erst zwei
+    w.probe(zprobe(3, T + 60000, kGueteNtp, 2), true, 1000);
+    TEST_ASSERT_FALSE(w.ergebnis(1000, u));  // drei, aber nur zwei einig
+    w.probe(zprobe(4, T + 1000, kGueteNtp, 2), true, 1000);
+    TEST_ASSERT_TRUE(w.ergebnis(1000, u, &g, &st, &q));
+    TEST_ASSERT_EQUAL(3, q);
+    TEST_ASSERT_TRUE(u == T + 500);
+  }
+  {  // (c) fremde Mehrheit nur, wenn erlaubt; Guete hoechstens Mesh
+    Zeitwahl w;
+    for (uint8_t i = 1; i <= 3; i++) w.probe(zprobe(i, T + i * 100, kGueteGps, 0), false, 1000);
+    TEST_ASSERT_FALSE(w.ergebnis(1000, u));
+    w.fremde_mehrheit = true;
+    TEST_ASSERT_TRUE(w.ergebnis(1000, u, &g));
+    TEST_ASSERT_EQUAL(kGueteMesh, g);
+    TEST_ASSERT_TRUE(u == T + 200);
+  }
+  {  // LoRa: Stufe + 1; zaehlt nur ohne frische ESP-NOW-Probe
+    Zeitwahl w;
+    w.probe(zprobe(1, T, kGueteGps, 0), true, 1000, kWegLora);
+    TEST_ASSERT_TRUE(w.ergebnis(1000, u, &g, &st));
+    TEST_ASSERT_EQUAL(2, st);  // 0 + 1 (LoRa) + 1 (eigene)
+    w.probe(zprobe(9, T + 3000, kGueteNtp, 3), false, 1000);  // ESP-NOW, aber unbekannt -> keine Wahl moeglich
+    TEST_ASSERT_FALSE(w.ergebnis(1000, u));
+    Zeitwahl w2;  // LoRa Stufe 1 -> zaehlt als 2: fuer (a) zu schlecht
+    w2.probe(zprobe(1, T, kGueteNtp, 1), true, 1000, kWegLora);
+    TEST_ASSERT_FALSE(w2.ergebnis(1000, u));
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_listen);
@@ -659,5 +758,7 @@ int main() {
   RUN_TEST(test_event_checkin);
   RUN_TEST(test_aus_event);
   RUN_TEST(test_funktest);
+  RUN_TEST(test_zeit_rahmen);
+  RUN_TEST(test_zeitwahl);
   return UNITY_END();
 }

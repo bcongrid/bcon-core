@@ -128,6 +128,7 @@ RahmenTyp rahmen_typ(const uint8_t* p, size_t n) {
     case 'S': return kAnfrageR;
     case 'Q': return kSiegelR;
     case 'X': return kFunktestR;
+    case 'Z': return kZeitR;
     default: return kKeinRahmen;
   }
 }
@@ -272,6 +273,143 @@ bool funktest_lesen(const uint8_t* p, size_t n, Funktest& f) {
   f.p_quote = p[21];
   f.p_lr = p[22];
   return f.nr != 0 && (f.p_quote <= 100 || f.p_quote == kQuoteUnbekannt);
+}
+
+// ── Zeit (bZ) ────────────────────────────────────────────────
+size_t zeit_kodieren(const Zeit& z, uint8_t* out, size_t cap) {
+  if (cap < kZeitLen || !z.zeit_ms || z.stufe > kZeitStufeMax) return 0;
+  out[0] = 'b';
+  out[1] = 'Z';
+  out[2] = kVersion;
+  for (int i = 0; i < 8; i++) out[3 + i] = (uint8_t)(z.zeit_ms >> (8 * i));
+  out[11] = z.guete;
+  out[12] = z.stufe;
+  memcpy(out + 13, z.ursprung, 6);
+  memcpy(out + 19, z.sig, 64);
+  return kZeitLen;
+}
+
+bool zeit_lesen(const uint8_t* p, size_t n, Zeit& z) {
+  if (n != kZeitLen || p[0] != 'b' || p[1] != 'Z' || p[2] != kVersion) return false;
+  z.zeit_ms = 0;
+  for (int i = 7; i >= 0; i--) z.zeit_ms = (z.zeit_ms << 8) | p[3 + i];
+  z.guete = p[11];
+  z.stufe = p[12];
+  memcpy(z.ursprung, p + 13, 6);
+  memcpy(z.sig, p + 19, 64);
+  return z.zeit_ms != 0 && z.guete >= kGueteHandy && z.guete <= kGueteGps && z.stufe <= kZeitStufeMax;
+}
+
+void zeit_nachricht(const Zeit& z, uint8_t hash[32]) {
+  uint8_t m[4 + 8 + 1 + 1 + 6] = {'B', 'C', 'Z', '0'};
+  for (int i = 0; i < 8; i++) m[4 + i] = (uint8_t)(z.zeit_ms >> (8 * i));
+  m[12] = z.guete;
+  m[13] = z.stufe;
+  memcpy(m + 14, z.ursprung, 6);
+  sha256(m, sizeof m, hash);
+}
+
+bool Zeitwahl::probe(const Zeit& z, bool bekannt, uint64_t empfang_ms, uint8_t weg) {
+  if (z.stufe > kZeitStufeMax) return false;
+  P* ziel = nullptr;
+  for (P& x : p_)
+    if (x.belegt && !memcmp(x.u, z.ursprung, 6)) ziel = &x;
+  if (ziel && z.zeit_ms <= ziel->zeit_ms) return false;  // nicht neuer als die letzte: Wiederholung
+  if (!ziel)
+    for (P& x : p_)
+      if (!x.belegt) { ziel = &x; break; }
+  if (!ziel) {  // voll: aelteste ersetzen
+    ziel = &p_[0];
+    for (P& x : p_)
+      if (x.t < ziel->t) ziel = &x;
+  }
+  ziel->belegt = true;
+  memcpy(ziel->u, z.ursprung, 6);
+  ziel->versatz = (int64_t)z.zeit_ms - (int64_t)empfang_ms;
+  ziel->zeit_ms = z.zeit_ms;
+  ziel->guete = z.guete;
+  ziel->lora = weg == kWegLora;
+  ziel->stufe = (uint8_t)(z.stufe + (ziel->lora ? 1 : 0));
+  ziel->bekannt = bekannt;
+  ziel->t = empfang_ms;
+  return true;
+}
+
+int Zeitwahl::anzahl(uint64_t jetzt_ms) const {
+  int k = 0;
+  for (const P& x : p_)
+    if (x.belegt && jetzt_ms - x.t <= kFrischMs) k++;
+  return k;
+}
+
+namespace {
+int64_t median(int64_t* v, int n) {
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && v[j - 1] > v[j]; j--) {
+      int64_t t = v[j];
+      v[j] = v[j - 1];
+      v[j - 1] = t;
+    }
+  return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+}  // namespace
+
+bool Zeitwahl::waehlen(bool lora, uint64_t jetzt_ms, uint64_t& unix_ms, uint8_t* guete, uint8_t* stufe,
+                       int* quellen) const {
+  int64_t v[kProben];
+  const int64_t einig = lora ? kEinigLoraMs : kEinigMs;
+  auto frisch = [&](const P& x) { return x.belegt && x.lora == lora && jetzt_ms - x.t <= kFrischMs; };
+  // (a) zugelassen, Stufe <= 1: beste Guete, dann kleinste Stufe
+  int bg = -1, bs = 99;
+  for (const P& x : p_)
+    if (frisch(x) && x.bekannt && x.stufe <= 1 && (x.guete > bg || (x.guete == bg && x.stufe < bs))) {
+      bg = x.guete;
+      bs = x.stufe;
+    }
+  int n = 0;
+  bool fremd = false;
+  if (bg >= 0) {
+    for (const P& x : p_)
+      if (frisch(x) && x.bekannt && x.guete == bg && x.stufe == bs) v[n++] = x.versatz;
+  } else {
+    // (b) zugelassene bzw. (c) auch fremde: Einigkeit mehrerer Quellen
+    for (int runde = 0; runde < 2 && n == 0; runde++) {
+      bool nur_bekannt = runde == 0;
+      if (!nur_bekannt && !fremde_mehrheit) break;
+      int64_t w[kProben];
+      int k = 0;
+      for (const P& x : p_)
+        if (frisch(x) && (x.bekannt || !nur_bekannt)) w[k++] = x.versatz;
+      int mind = nur_bekannt ? 3 : kFremdeMin;
+      if (k < mind) continue;
+      int64_t m = median(w, k);
+      bg = 0;
+      bs = 0;
+      for (const P& x : p_)
+        if (frisch(x) && (x.bekannt || !nur_bekannt) && x.versatz - m <= einig && m - x.versatz <= einig) {
+          v[n++] = x.versatz;
+          if (x.guete > bg) bg = x.guete;
+          if (x.stufe > bs) bs = x.stufe;
+        }
+      if (n < mind) n = 0;
+      fremd = !nur_bekannt;
+    }
+    if (!n) return false;
+    if (fremd && bg > kGueteMesh) bg = kGueteMesh;  // ungepruefte Mehrheit: hoechstens Guete Mesh
+  }
+  unix_ms = (uint64_t)((int64_t)jetzt_ms + median(v, n));
+  if (guete) *guete = (uint8_t)bg;
+  if (stufe) *stufe = (uint8_t)(bs + 1 > kZeitStufeMax ? kZeitStufeMax : bs + 1);
+  if (quellen) *quellen = n;
+  return true;
+}
+
+bool Zeitwahl::ergebnis(uint64_t jetzt_ms, uint64_t& unix_ms, uint8_t* guete, uint8_t* stufe, int* quellen) const {
+  bool esp_frisch = false;
+  for (const P& x : p_)
+    if (x.belegt && !x.lora && jetzt_ms - x.t <= kFrischMs) esp_frisch = true;
+  if (waehlen(false, jetzt_ms, unix_ms, guete, stufe, quellen)) return true;
+  return !esp_frisch && waehlen(true, jetzt_ms, unix_ms, guete, stufe, quellen);  // LoRa nur ohne ESP-NOW
 }
 
 bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c) {

@@ -254,6 +254,25 @@ bool aus_event(const char* json, size_t n, AusEvent& a, char* text, size_t text_
   return true;
 }
 
+bool zeit_siegeln(const uint8_t sk[32], uint64_t zeit_ms, uint8_t guete, uint8_t stufe, Zeit& z) {
+  uint8_t pk33[33];
+  if (!pubkey33(sk, pk33)) return false;
+  z.zeit_ms = zeit_ms;
+  z.guete = guete;
+  z.stufe = stufe;
+  memcpy(z.ursprung, pk33 + 1, 6);
+  uint8_t h[32];
+  zeit_nachricht(z, h);
+  return schnorr_signieren(sk, h, nullptr, z.sig);
+}
+
+bool zeit_pruefen(const Zeit& z, const uint8_t pk[32]) {
+  if (memcmp(pk, z.ursprung, 6)) return false;
+  uint8_t h[32];
+  zeit_nachricht(z, h);
+  return schnorr_pruefen(pk, h, z.sig);
+}
+
 bool siegeln(const uint8_t sk[32], const EventBau& b, const uint8_t ursprung[6], uint32_t nr, uint8_t art,
              uint32_t ablauf, const uint8_t* aux32, Siegel& s) {
   uint8_t pk33[33];

@@ -77,7 +77,7 @@ const char* als_typ(uint8_t absicht, uint8_t sach);
 // ── Rahmen ──────────────────────────────────────────────────
 enum RahmenTyp : uint8_t {
   kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S', kSiegelR = 'Q',
-  kFunktestR = 'X'
+  kFunktestR = 'X', kZeitR = 'Z'
 };
 RahmenTyp rahmen_typ(const uint8_t* p, size_t n);  // 'b' + bekannter Buchstabe + Version 1
 
@@ -149,6 +149,65 @@ struct Funktest {
 };
 size_t funktest_kodieren(const Funktest& f, uint8_t* out, size_t cap);
 bool funktest_lesen(const uint8_t* p, size_t n, Funktest& f);
+
+// Zeit im Verbund (Konzept Pinnwand §13, Tafel Nr. 25, 20.10.2026). Rundruf von Geraeten mit eigener Primaerquelle
+// (NTP ueber Uplink, GPS, RDS) alle 60 s, nie weitergeleitet; wer die Zeit nur aus bZ hat, sendet keinen.
+//   'b' 'Z' | Version 1 | zeit_ms u64 LE | guete | stufe | ursprung 6 | sig 64   = 83 B (passt in LoRa)
+//   sig = BIP-340 mit dem Geraeteschluessel ueber SHA-256("BCZ0" | zeit_ms | guete | stufe | ursprung)
+//   (pinnwand_nostr: zeit_siegeln/zeit_pruefen). Der volle Schluessel steht nicht im Rahmen: der Empfaenger prueft
+//   gegen seine Liste zugelassener Zeitgeber (ursprung = erste 6 B des Schluessels).
+// Grenze: ein Rundruf hat keine Nonce; ein wiederholter alter bZ ist gueltig signiert. Abhilfe: frische Proben
+// (10 min), Einigkeit mehrerer Quellen, bei laufender eigener Uhr nur kleine Korrekturen (Aufrufer).
+constexpr size_t kZeitLen = 83;
+enum ZeitGuete : uint8_t { kGueteKeine = 0, kGueteHandy = 1, kGueteMesh = 2, kGueteRds = 3, kGueteNtp = 4, kGueteGps = 5 };
+constexpr uint8_t kZeitStufeMax = 8;  // wie zeitdienst::kStufeMax
+struct Zeit {
+  uint64_t zeit_ms = 0;  // Unix-Millisekunden beim Senden
+  uint8_t guete = kGueteKeine;
+  uint8_t stufe = 0;     // 0 = GPS bzw. NTP-Server selbst, 1 = direkt davon geholt, ...
+  uint8_t ursprung[6] = {};
+  uint8_t sig[64] = {};
+};
+size_t zeit_kodieren(const Zeit& z, uint8_t* out, size_t cap);
+bool zeit_lesen(const uint8_t* p, size_t n, Zeit& z);
+void zeit_nachricht(const Zeit& z, uint8_t hash[32]);  // SHA-256 ueber den Signaturtext
+
+// Auswahl beim Empfaenger: je Ursprung die neueste Probe der letzten 10 min.
+//  (a) ein zugelassener Zeitgeber mit stufe <= 1 genuegt (beste Guete, dann kleinste Stufe, Gleichstand: Median);
+//  (b) sonst mindestens 3 zugelassene, die auf 2 s uebereinstimmen (Median, Ausreisser weg);
+//  (c) nur wenn fremde_mehrheit: mindestens kFremdeMin verschiedene, auch unbekannte Ursprunge auf 2 s einig
+//      (Notloesung ohne Schluesselliste; Signatur dann nicht pruefbar);
+//  sonst keine Uhr. Zeiten als monotone Empfaenger-Uhr (ms, z. B. esp_timer), keine 32-Bit-millis.
+// Weg (mesh 20.10.): ueber LoRa gekommene bZ (Laufzeit unbestimmt, gemessen -14..+2 s) zaehlen mit Stufe + 1 und
+// 10 s Einigkeit, und nur, wenn keine frische ESP-NOW-Probe da ist. Wiederholung: eine Probe, deren zeit_ms nicht
+// neuer ist als die zuletzt angenommene desselben Ursprungs, wird verworfen.
+enum ZeitWeg : uint8_t { kWegEspNow = 0, kWegLora = 1 };
+class Zeitwahl {
+ public:
+  static constexpr int kProben = 8;
+  static constexpr uint64_t kFrischMs = 600000;
+  static constexpr int64_t kEinigMs = 2000;
+  static constexpr int64_t kEinigLoraMs = 10000;
+  static constexpr int kFremdeMin = 3;
+  bool fremde_mehrheit = false;
+  // bekannt: Signatur mit einem zugelassenen Schluessel geprueft (zeit_pruefen). false = verworfen (Wiederholung)
+  bool probe(const Zeit& z, bool bekannt, uint64_t empfang_ms, uint8_t weg = kWegEspNow);
+  bool ergebnis(uint64_t jetzt_ms, uint64_t& unix_ms, uint8_t* guete = nullptr, uint8_t* stufe = nullptr,
+                int* quellen = nullptr) const;
+  int anzahl(uint64_t jetzt_ms) const;  // frische Proben
+
+ private:
+  bool waehlen(bool lora, uint64_t jetzt_ms, uint64_t& unix_ms, uint8_t* guete, uint8_t* stufe, int* quellen) const;
+  struct P {
+    bool belegt = false;
+    uint8_t u[6];
+    int64_t versatz;  // zeit_ms - empfang_ms
+    uint64_t zeit_ms;
+    uint8_t guete, stufe;  // stufe ueber LoRa schon + 1
+    bool bekannt, lora;
+    uint64_t t;
+  } p_[kProben];
+};
 
 // ── Siegel ──────────────────────────────────────────────────
 struct Siegel {
