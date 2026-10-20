@@ -62,4 +62,5 @@ Kennbuchstaben nach dem Präfix `b`. Neue Rahmen nur hier vergeben.
 | `bQ` | **Siegel** des Ursprungs: ursprung 6 \| nr u32 \| created_at u32 \| sig 64 (≈ 80 B); Ursprung = erste 6 B des Geräteschlüssels (nicht MAC) | Ursprung (Box, Funknoten für LoRa-Nutzer, Telefonzelle) | **reserviert 18.10.** (Vorschlag Box-Sitzung) |
 | `bZ` | Zeitrahmen (Unix-Zeit, Güte NTP/GPS/Mesh/Handy, Ursprung, signiert) | Funknoten, Telefonzelle senden | **reserviert 18.10.**, KONZEPT_Pinnwand_gemeinsam §13 |
 | `bT` | talk-Rahmen (Sprache, flüchtig) | talk | bcon-core `talk/talk.*` |
+| `bX` | **Funktest** (nur im Funktest-Modus, 1/s normal+LR, laufende Nummer, Absender; Rückrichtung partner, p_rssi, p_quote, p_lr; Auto-Aus 30 min) | Box, Funkbrücke | **reserviert 20.10.** (Feldtest, Box ↔ mesh abgestimmt) |
 | `bD` | (Datenkanal, **archiviert**, nicht wiederverwenden) | – | – |
