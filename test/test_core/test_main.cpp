@@ -146,6 +146,39 @@ void test_topiclog_rollover() {
   t.close();
 }
 
+// Dateimodus: beim Sektorwechsel darf kein Datei-Handle verloren gehen (FlashDB-Dateicache, Fehler bei
+// FDB_FILE_CACHE_TABLE_SIZE=1 auf dem T-Beam, 20.10.2026). Unter Windows die Zahl offener Dateien klein halten,
+// dann scheitert ein Leck nach wenigen Wechseln. Einmal mit Standardgroesse, einmal mit CL=/DFDB_FILE_CACHE_TABLE_SIZE=1.
+void test_topiclog_dateien_kein_leck() {
+#ifdef _WIN32
+  int alt = _getmaxstdio();
+  TEST_ASSERT_TRUE(_setmaxstdio(32) == 32);
+#endif
+  std::string d = dir("t3");
+  TopicLog t;
+  TEST_ASSERT_TRUE(t.open("t3", d.c_str(), 200, 32 * 1024));  // 8 Sektoren
+  uint8_t blob[200];
+  memset(blob, 0x33, sizeof blob);
+  size_t cap = t.capacity();
+  for (uint32_t i = 0; i < cap * 6; ++i) TEST_ASSERT_TRUE(t.append(blob, sizeof blob));  // ~48 Sektorwechsel
+  for (int r = 0; r < 20; ++r) {  // jeder Durchlauf liest ueber alle Sektoren
+    uint32_t n = 0;
+    t.each(t.first(), t.last(), false, blob, sizeof blob,
+           [](uint32_t, const uint8_t*, size_t, bool, void* a) {
+             ++*static_cast<uint32_t*>(a);
+             return false;
+           },
+           &n);
+    TEST_ASSERT_GREATER_THAN(0, n);
+  }
+  TEST_ASSERT_TRUE(t.append(blob, sizeof blob));
+  TEST_ASSERT_EQUAL(sizeof blob, t.read(t.last(), blob, sizeof blob));
+  t.close();
+#ifdef _WIN32
+  _setmaxstdio(alt);
+#endif
+}
+
 // ---------------------------------------------------------------- Kv
 
 void test_kv_basic_and_prefix() {
@@ -396,6 +429,7 @@ int main() {
   RUN_TEST(test_json_text);
   RUN_TEST(test_topiclog_append_read_each);
   RUN_TEST(test_topiclog_rollover);
+  RUN_TEST(test_topiclog_dateien_kein_leck);
   RUN_TEST(test_kv_basic_and_prefix);
   RUN_TEST(test_fptable_ring_and_find);
   RUN_TEST(test_json_basics);

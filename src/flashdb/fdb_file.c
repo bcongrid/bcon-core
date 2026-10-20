@@ -71,8 +71,11 @@ static void update_file_cache(fdb_db_t db, uint32_t sec_addr, int fd)
                 db->cur_file_sec[free_index] = sec_addr;
         } else {
             /* cache is full, move to end */
+            /* [bcon] den letzten (aeltesten) Eintrag schliessen, die anderen nur verschieben. Vorher schloss die
+             * Schleife jeden verschobenen Eintrag (bei Groesse > 2 noch benutzte Dateien) und bei Groesse 1 gar
+             * keinen: jedes Sektorwechseln verlor ein Datei-Handle (T-Beam 20.10.2026, "Unable to allocate FD"). */
+            close(db->cur_file[FDB_FILE_CACHE_TABLE_SIZE - 1]);
             for (int i = FDB_FILE_CACHE_TABLE_SIZE - 1; i > 0; i--) {
-                close(db->cur_file[i]);
                 memcpy(&db->cur_file[i], &db->cur_file[i - 1], sizeof(db->cur_file[0]));
                 memcpy(&db->cur_file_sec[i], &db->cur_file_sec[i - 1], sizeof(db->cur_file_sec[0]));
             }
@@ -209,8 +212,11 @@ static void update_file_cache(fdb_db_t db, uint32_t sec_addr, FILE *fd)
         }
         else {
             /* cache is full, move to end */
+            /* [bcon] den letzten (aeltesten) Eintrag schliessen, die anderen nur verschieben. Vorher schloss die
+             * Schleife jeden verschobenen Eintrag (bei Groesse > 2 noch benutzte Dateien) und bei Groesse 1 gar
+             * keinen: jedes Sektorwechseln verlor ein Datei-Handle (T-Beam 20.10.2026, "Unable to allocate FD"). */
+            fclose(db->cur_file[FDB_FILE_CACHE_TABLE_SIZE - 1]);
             for (int i = FDB_FILE_CACHE_TABLE_SIZE - 1; i > 0; i--) {
-                fclose(db->cur_file[i]);
                 memcpy(&db->cur_file[i], &db->cur_file[i - 1], sizeof(db->cur_file[0]));
                 memcpy(&db->cur_file_sec[i], &db->cur_file_sec[i - 1], sizeof(db->cur_file_sec[0]));
             }
