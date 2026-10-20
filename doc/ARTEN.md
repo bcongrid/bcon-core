@@ -31,6 +31,7 @@
 | 4435 | Pinnwand-Folge („+1“ / „erledigt“, `["e", <Eintrag>]`, `["stand", …]`); „zurückgezogen“ = Art 5 | normal | wie 4434 | **reserviert 18.10.** |
 | 14404 | BBS-Meldung (KEY-Advert) | ersetzbar | Station (läuft aus) | bcon-mbs |
 | 34420 | LoRa-Postfach-Eintrag (`d` = `mt:!…`/`mc:…`, vom Funknoten signiert) | ersetzbar mit d | Funknoten, Relay | SPEZ bcon-mail §3a (vorläufig) |
+| 34440 | **Testlauf** (Nostr-Form von `bM`: `d` = kennung, Inhalt wie bM, signiert von der Betreiberin/Testleiterin, `expiration` = Auto-Aus; Relay nimmt nur von Whitelist-Schlüsseln an) | ersetzbar mit d | Relay, App | **reserviert 20.10.** (Testmodus, Tafel 27) |
 | 34431 | Check-in (`d` = `<plz5>-<ursprung>-<nr>`, ≤ 7 Tage; die Box signiert alle Check-ins ihrer Besucher mit einem Schlüssel, mit `d` = PLZ bliebe je Box und PLZ nur der letzte) | ersetzbar mit d | Box, Relay | core `bau_checkin` (4232eef), Box 242e225 (bQ Art 'C' vor bC), Relay nimmt an (Nutzerin 19.10.) |
 | 34433 | **Lage** (eine je Box): `d` = PLZ, `expiration` +7 Tage, `L bcon.plz` + `l` DE…DE1011 (alle Stufen), `ort`/`op` nur falls gesetzt, `lage` ≤ 8 × [kategorie, datum, text ≤ 100 B] neueste zuerst, `technik` × 7 [uplink, nachbarn, eintraege, checkins, heap_kb, laufzeit_h, version]; content „Lage b:con-box <plz> …“ | ersetzbar mit d | Box, Relay | Box 65d4c52 („Lageliste + Box-Technik“, Nutzerin 19.10.); Annahme nur mit Freischaltung (angemeldeter Bote) |
 
@@ -48,7 +49,7 @@
 Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind keine Nostr-Arten: 14 Text, 4425 Sprachnachricht, 4426 Quittung „zugestellt“, 4427 Erreichbar-Anfrage/-Antwort. Die Nummern 4425–4427 werden deshalb **nicht** als Nostr-Arten vergeben, damit es keine Verwechslung gibt.
 
 ## Frei / nicht vergeben
-4431 (frei, bewusst, wegen 34431), 4436–4499.
+4431 (frei, bewusst, wegen 34431), 4436–4499. 34440 = Testlauf.
 
 ## Box-Bus-Rahmen (ESP-NOW Kanal 1, keine Nostr-Arten)
 Kennbuchstaben nach dem Präfix `b`. Neue Rahmen nur hier vergeben.
@@ -63,6 +64,6 @@ Kennbuchstaben nach dem Präfix `b`. Neue Rahmen nur hier vergeben.
 | `bZ` | **Zeit**, 83 B: 'b' 'Z' / 1 / zeit_ms u64 LE (Unix-ms) / guete u8 / stufe u8 / ursprung 6 / sig 64 (BIP-340 mit Geräteschlüssel über SHA-256("BCZ0" + zeit_ms + guete + stufe + ursprung)); Güte 1 Handy, 2 Mesh, 3 RDS, 4 NTP, 5 GPS; Stufe wie zeitdienst (≤ 8); senden nur mit eigener Primärquelle, ESP-NOW alle 60 ± 10 s beide Arten, LoRa hop_limit 0 alle 15 min, nie weiterleiten; Auswahl pw::Zeitwahl: ein zugelassener mit Stufe ≤ 1, sonst 3 zugelassene auf 2 s einig, optional fremde Mehrheit höchstens Güte Mesh; zeit_ms je Ursprung nur steigend; Grenze: Rundruf ohne Nonce | Box, Funkbrücke, Relay (mit Primärquelle) | core 4aa975a (test_pinnwand 19/19), Box 95721a0 |
 | `bT` | talk-Rahmen (Sprache, flüchtig) | talk | bcon-core `talk/talk.*` |
 | `bX` | **Funktest** (nur im Funktest-Modus, nie weiterleiten), 23 B: 'b' 'X' \| 1 \| absender 6 \| nr u32 LE \| tx_dbm int8 (127 = unbekannt) \| partner 6 (zuletzt gehörter bX-Absender) \| p_rssi int8 (127 = keiner) \| p_quote u8 (0..100 %, 255 = unbekannt) \| p_lr u8 (Bit0 normal, Bit1 LR, letzte 5 s); 1/s in beiden Arten, Auto-Aus 30 min | Box, Funkbrücke | core de65429 (test_pinnwand 17/17), Box ac37202; mesh baut Gegenseite |
-| `bM` | **Testlauf-Start** (b:con-weiter Testmodus: Kennung, Start, Dauer, Messarten, Ursprung, Signatur; Zulassung über Liste „Testleiter“ wie Zeitgeber; Auto-Aus) | Box, Funkbrücke, Relay | **reserviert 20.10.** (Nutzerin „ja bauen“, mesh baut core `daten/testlauf`); nicht `bT`, das ist talk |
-| `bL` | **LoRa-Prüfrahmen** (Testmodus, SNR/rssi-Rückmeldung, selten, im Sendebudget) | Funkbrücke, T-Beam | **reserviert 20.10.** |
+| `bM` | **Testlauf-Start** (Entwurf mesh 20.10.), 89 B: 'b' 'M' / 1 / kennung u32 LE / start u32 LE (Unix-s) / dauer_min u16 LE (0 = Stopp) / arten u8 (Bit0 bX, Bit1 bL, Bit2 Simulation, Bit3 Aufzeichnung) / region 5 B ASCII (0 = alle) / ursprung 6 / sig 64 (BIP-340, Geräteschlüssel des Testleiters, über SHA-256("BCM0" + Bytes 3..24)); Zulassung Liste „Testleiter“ (≤ 4), start ≤ 10 min alt, ≤ 12 h; jedes neue bM einmal weitergeben (ESP-NOW beide Arten, LoRa Hop 2). Messsatz CSV: zeit_ms,kennung,geraet,gegen,weg(n/l/o),rx,erwartet,rssi,snr,p_rssi,p_quote,lat_e7,lon_e7 | Box, Funkbrücke, Relay | **Entwurf**, Commit folgt (core daten/testlauf) |
+| `bL` | **LoRa-Prüfrahmen** (Entwurf), 24 B: 'b' 'L' / 1 / kennung u32 / absender 6 / nr u16 / partner 6 / p_snr int8 (Viertel-dB) / p_rssi int8 (127 = keiner) / p_n u8; Region-Kanal Hop 0, alle 60 ± 10 s, nur bei Bit1 | Funkbrücke, T-Beam | **Entwurf** |
 | `bD` | (Datenkanal, **archiviert**, nicht wiederverwenden) | – | – |
