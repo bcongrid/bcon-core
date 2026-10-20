@@ -127,6 +127,7 @@ RahmenTyp rahmen_typ(const uint8_t* p, size_t n) {
     case 'H': return kHalloR;
     case 'S': return kAnfrageR;
     case 'Q': return kSiegelR;
+    case 'X': return kFunktestR;
     default: return kKeinRahmen;
   }
 }
@@ -244,6 +245,33 @@ size_t checkin_kodieren(const Checkin& c, uint8_t* out, size_t cap) {
   out[18] = (uint8_t)nl;
   memcpy(out + 19, c.name, nl);
   return len;
+}
+
+size_t funktest_kodieren(const Funktest& f, uint8_t* out, size_t cap) {
+  if (cap < kFunktestLen || f.nr == 0) return 0;
+  out[0] = 'b';
+  out[1] = 'X';
+  out[2] = kVersion;
+  memcpy(out + 3, f.absender, 6);
+  put32(out + 9, f.nr);
+  out[13] = (uint8_t)f.tx_dbm;
+  memcpy(out + 14, f.partner, 6);
+  out[20] = (uint8_t)f.p_rssi;
+  out[21] = f.p_quote;
+  out[22] = f.p_lr;
+  return kFunktestLen;
+}
+
+bool funktest_lesen(const uint8_t* p, size_t n, Funktest& f) {
+  if (n != kFunktestLen || p[0] != 'b' || p[1] != 'X' || p[2] != kVersion) return false;
+  memcpy(f.absender, p + 3, 6);
+  f.nr = get32(p + 9);
+  f.tx_dbm = (int8_t)p[13];
+  memcpy(f.partner, p + 14, 6);
+  f.p_rssi = (int8_t)p[20];
+  f.p_quote = p[21];
+  f.p_lr = p[22];
+  return f.nr != 0 && (f.p_quote <= 100 || f.p_quote == kQuoteUnbekannt);
 }
 
 bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c) {

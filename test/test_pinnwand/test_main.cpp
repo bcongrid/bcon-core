@@ -604,6 +604,42 @@ static void test_aus_event() {
   TEST_ASSERT_FALSE(aus(ersetze(j, "\"hilfe\"", "\"ok\""), a, text, sizeof text));
 }
 
+// Funktest-Rahmen bX: feste Bytes (Gegenstelle mesh baut denselben Rahmen)
+static void test_funktest() {
+  Funktest f;
+  memcpy(f.absender, kUrs, 6);
+  f.nr = 0x01020304;
+  f.tx_dbm = -2;
+  const uint8_t p[6] = {0xcd, 0xe4, 0x17, 0xcf, 0x56, 0xc3};
+  memcpy(f.partner, p, 6);
+  f.p_rssi = -92;
+  f.p_quote = 87;
+  f.p_lr = 2;
+  uint8_t r[30];
+  TEST_ASSERT_EQUAL(kFunktestLen, funktest_kodieren(f, r, sizeof r));
+  const uint8_t soll[23] = {'b', 'X', 1, 0x84, 0xbf, 0x75, 0x62, 0x26, 0x2b, 0x04, 0x03, 0x02, 0x01, 0xfe,
+                            0xcd, 0xe4, 0x17, 0xcf, 0x56, 0xc3, 0xa4, 87, 2};
+  TEST_ASSERT_EQUAL_MEMORY(soll, r, 23);
+  TEST_ASSERT_EQUAL(kFunktestR, rahmen_typ(r, 23));
+  Funktest g;
+  TEST_ASSERT_TRUE(funktest_lesen(r, 23, g));
+  TEST_ASSERT_EQUAL_MEMORY(kUrs, g.absender, 6);
+  TEST_ASSERT_EQUAL_UINT32(0x01020304, g.nr);
+  TEST_ASSERT_EQUAL(-2, g.tx_dbm);
+  TEST_ASSERT_EQUAL_MEMORY(p, g.partner, 6);
+  TEST_ASSERT_EQUAL(-92, g.p_rssi);
+  TEST_ASSERT_EQUAL(87, g.p_quote);
+  TEST_ASSERT_EQUAL(2, g.p_lr);
+  TEST_ASSERT_FALSE(funktest_lesen(r, 22, g));   // falsche Laenge
+  r[21] = 101;
+  TEST_ASSERT_FALSE(funktest_lesen(r, 23, g));   // Quote ueber 100 (ausser 255)
+  r[21] = 87;
+  r[2] = 2;
+  TEST_ASSERT_FALSE(funktest_lesen(r, 23, g));   // falsche Version
+  f.nr = 0;
+  TEST_ASSERT_EQUAL(0, funktest_kodieren(f, r, sizeof r));   // Nummer 0 gibt es nicht
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_listen);
@@ -622,5 +658,6 @@ int main() {
   RUN_TEST(test_event_vermisst_folge);
   RUN_TEST(test_event_checkin);
   RUN_TEST(test_aus_event);
+  RUN_TEST(test_funktest);
   return UNITY_END();
 }

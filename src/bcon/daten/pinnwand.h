@@ -76,7 +76,8 @@ const char* als_typ(uint8_t absicht, uint8_t sach);
 
 // ── Rahmen ──────────────────────────────────────────────────
 enum RahmenTyp : uint8_t {
-  kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S', kSiegelR = 'Q'
+  kKeinRahmen = 0, kEintragR = 'P', kFolgeR = 'F', kCheckinR = 'C', kHalloR = 'H', kAnfrageR = 'S', kSiegelR = 'Q',
+  kFunktestR = 'X'
 };
 RahmenTyp rahmen_typ(const uint8_t* p, size_t n);  // 'b' + bekannter Buchstabe + Version 1
 
@@ -127,6 +128,27 @@ struct Checkin {
 };
 size_t checkin_kodieren(const Checkin& c, uint8_t* out, size_t cap);
 bool checkin_lesen(const uint8_t* p, size_t n, Checkin& c);
+
+// Funktest (Feldtest 20.10.2026, Tafel Nr. 21): 1 Rahmen je Sekunde in beiden Arten (normal + LR); der Empfaenger
+// trennt die Arten an der Empfangsrate und zaehlt je Absender (Quote, rssi). Wird nie weitergeleitet.
+//   'b' 'X' | Version 1 | absender 6 | nr u32 LE | tx_dbm int8 (127 = unbekannt)
+//   | partner 6 (zuletzt gehoerter bX-Absender, 0 = keiner) | p_rssi int8 (127 = keiner) | p_quote u8 (0..100 %,
+//     255 = unbekannt; die bessere der beiden Arten seit Beginn) | p_lr u8 (Bit0 normal, Bit1 LR in den letzten 5 s)
+//   = 23 B. Rueckrichtung (Wunsch mesh 20.10.): die Box unterwegs sieht, wie gut der Dachknoten sie hoert.
+constexpr size_t kFunktestLen = 23;
+constexpr int8_t kTxUnbekannt = 127;
+constexpr uint8_t kQuoteUnbekannt = 255;
+struct Funktest {
+  uint8_t absender[6] = {};
+  uint32_t nr = 0;
+  int8_t tx_dbm = kTxUnbekannt;
+  uint8_t partner[6] = {};
+  int8_t p_rssi = kTxUnbekannt;
+  uint8_t p_quote = kQuoteUnbekannt;
+  uint8_t p_lr = 0;
+};
+size_t funktest_kodieren(const Funktest& f, uint8_t* out, size_t cap);
+bool funktest_lesen(const uint8_t* p, size_t n, Funktest& f);
 
 // ── Siegel ──────────────────────────────────────────────────
 struct Siegel {
