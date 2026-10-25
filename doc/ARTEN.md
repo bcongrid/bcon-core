@@ -33,11 +33,12 @@
 | 14404 | BBS-Meldung (KEY-Advert) | ersetzbar | Station (läuft aus) | bcon-mbs |
 | 34420 | LoRa-Postfach-Eintrag (`d` = `mt:!…`/`mc:…`, vom Funknoten signiert) | ersetzbar mit d | Funknoten, Relay | SPEZ bcon-mail §3a (vorläufig) |
 | 34440 | **Testlauf** (Nostr-Form von `bM`: `d` = kennung, Inhalt wie bM, signiert von der Betreiberin/Testleiterin, `expiration` = Auto-Aus; Relay nimmt nur von Whitelist-Schlüsseln an) | ersetzbar mit d | Relay, App | **reserviert 20.10.** (Testmodus, Tafel 27) |
+| 34424 | **Relay-Adresse** (Adress-Event eines b:con-Relays, `d` = `bcon-relay`, Tags `["r","wss://[ipv6]/"]`, `["r","ws://[ipv6]/"]`, `["noise",<33 B hex>]`, `expiration` +7 Tage; signiert mit dem Relay-Schlüssel = NIP-11 `self`; neu bei Präfixwechsel, sonst alle 24 h; an Partner und 2–3 öffentliche Relays; ohne Freischaltung) | ersetzbar mit d | Relay, App, talk, fremde Dienste | **reserviert 25.10.** (Relay-Bauplan P8) |
 | 34431 | Check-in (`d` = `<plz5>-<ursprung>-<nr>`, ≤ 7 Tage; die Box signiert alle Check-ins ihrer Besucher mit einem Schlüssel, mit `d` = PLZ bliebe je Box und PLZ nur der letzte) | ersetzbar mit d | Box, Relay | core `bau_checkin` (4232eef), Box 242e225 (bQ Art 'C' vor bC), Relay nimmt an (Nutzerin 19.10.) |
 | 34433 | **Lage** (eine je Box): `d` = PLZ, `expiration` +7 Tage, `L bcon.plz` + `l` DE…DE1011 (alle Stufen), `ort`/`op` nur falls gesetzt, `lage` ≤ 8 × [kategorie, datum, text ≤ 100 B] neueste zuerst, `technik` × 7 [uplink, nachbarn, eintraege, checkins, heap_kb, laufzeit_h, version]; content „Lage b:con-box <plz> …“ | ersetzbar mit d | Box, Relay | Box 65d4c52 („Lageliste + Box-Technik“, Nutzerin 19.10.); Annahme nur mit Freischaltung (angemeldeter Bote) |
 
 ## Annahme an b:con-Relays (Entscheidung der Nutzerin 18.10., umgesetzt in bcon-relay)
-- **Ohne Freischaltung** (wie 4424): 4432 Vermisst, 4433 Warnung, 4434 Pinnwand, 4435 Pinnwand-Folge, 34431 Check-in, 5 Löschen.
+- **Ohne Freischaltung** (wie 4424): 34424 Relay-Adresse, 4432 Vermisst, 4433 Warnung, 4434 Pinnwand, 4435 Pinnwand-Folge, 34431 Check-in, 5 Löschen.
   - **Pflicht: `expiration`-Tag (NIP-40), höchstens 7 Tage** für 4424, 4432, 4433, 4434, 34431. Ohne Tag antwortet das Relay `OK false "invalid: kind … needs an expiration tag"`.
   - **4435 Pinnwand-Folge:** Ablauf freiwillig, das Relay hält sie höchstens 7 Tage.
   - **5 Löschen (NIP-09):** Ablauf freiwillig; löscht Events desselben pubkey über `e`-Tags, sowie Pinnwand-Einträge über Ursprung + Geheimnis (siehe unten).
