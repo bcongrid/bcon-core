@@ -134,6 +134,68 @@ void test_id_json() {
   TEST_ASSERT_FALSE(bcon::nostr_id_json(zahl, strlen(zahl), tmp, sizeof tmp, id));  // Tag-Wert keine Zeichenkette
 }
 
+// nostr_event_pruefen: fremd signierte Events (Python, BIP-340 unabhaengig: tools/nostr_pruefen_ref.py), JSON mit
+// anderer Schluesselreihenfolge, Leerzeichen und \u-Escapes; dazu Verfaelschungen und ein selbst gebautes Event.
+// erzeugt von tools/nostr_pruefen_ref.py
+static const char* kEreignisA =
+    "{\"sig\": \"1f76d3d0808ec30060dc3470de3c0e8bfffba1cd1be3311bef6884e333c055dc64a4d4f0f9ae00933d53d35e3c4d234a5a6a1e91f5c5df37d549bc0982d8af12\", \"content\": \"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\", \"tags\": [[\"t\", \"typorf\"], [\"t\", \"typorf-cb\"], [\"zeilen\", \"14\"], [\"tempo\", \"Feld-Hell 245 (2,5 Z/s)\"], [\"empfaenger\", \"JN58td\"], [\"alt\", \"Gr\\u00fc\\u00dfe \\\"Welt\\\" \\\\ ok\"]], \"kind\": 4270, \"created_at\": 1796300000, \"pubkey\": \"84bf7562262bbd6940085748f3be6afa52ae317155181ece31b66351ccffa4b0\", \"id\": \"7516fc4601884cdb02160a50a8397d276d4458376111f69100355d5c59eda681\"}";
+static const char* kEreignisB =
+    "{\"sig\": \"93c656ca44c679253944c0eb7e8a92066814068fcd9f94d5d215893a670dce1f8474d4c9c174f39445d618bcc7351336a8bfcd52153ca52bf30f0d1aaad9943c\", \"content\": \"CQ CQ DE N0CALL \\u00e4\\u00f6\\u00fc \\u20ac\\n\\ud83d\\ude00\", \"tags\": [[\"e\", \"7516fc4601884cdb02160a50a8397d276d4458376111f69100355d5c59eda681\"], [\"t\", \"typorf\"]], \"kind\": 4271, \"created_at\": 1796300100, \"pubkey\": \"34866f7d6b2268d6972343034db667350273f8f973218c903286068aff4ac66d\", \"id\": \"104b83b03da9e54a790a3a38ac2ceef6f3023a3b0088896af9f56d779d283cff\"}";
+static const char* kIdA = "7516fc4601884cdb02160a50a8397d276d4458376111f69100355d5c59eda681";
+static const char* kPkA = "84bf7562262bbd6940085748f3be6afa52ae317155181ece31b66351ccffa4b0";
+static const char* kIdB = "104b83b03da9e54a790a3a38ac2ceef6f3023a3b0088896af9f56d779d283cff";
+
+static void tausche(char* s, const char* was, const char* durch) {   // gleich lange Ersetzung an erster Stelle
+  char* p = strstr(s, was);
+  TEST_ASSERT_NOT_NULL(p);
+  memcpy(p, durch, strlen(durch));
+}
+
+void test_pruefen() {
+  static char tmp[512], h[65], kopie[2048];
+  bcon::NostrKopf k;
+  TEST_ASSERT_TRUE(bcon::nostr_event_pruefen(kEreignisA, strlen(kEreignisA), tmp, sizeof tmp, &k));
+  hex32(k.id, h);
+  TEST_ASSERT_EQUAL_STRING(kIdA, h);
+  hex32(k.pubkey, h);
+  TEST_ASSERT_EQUAL_STRING(kPkA, h);
+  TEST_ASSERT_EQUAL_UINT32(1796300000u, k.created_at);
+  TEST_ASSERT_EQUAL_UINT32(4270u, k.kind);
+  TEST_ASSERT_TRUE(bcon::nostr_event_pruefen(kEreignisB, strlen(kEreignisB), tmp, sizeof tmp, &k));
+  hex32(k.id, h);
+  TEST_ASSERT_EQUAL_STRING(kIdB, h);
+  TEST_ASSERT_TRUE(bcon::nostr_event_pruefen(kEreignisB, strlen(kEreignisB), tmp, sizeof tmp));  // ohne Kopf
+  // Inhalt veraendert -> ID passt nicht
+  strcpy(kopie, kEreignisA); tausche(kopie, "AAECAw", "AAECAx");
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kopie, strlen(kopie), tmp, sizeof tmp));
+  // Tag veraendert
+  strcpy(kopie, kEreignisA); tausche(kopie, "JN58td", "JN58tc");
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kopie, strlen(kopie), tmp, sizeof tmp));
+  // created_at veraendert
+  strcpy(kopie, kEreignisA); tausche(kopie, "1796300000", "1796300001");
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kopie, strlen(kopie), tmp, sizeof tmp));
+  // Signatur veraendert (erstes Zeichen nach "sig": ")
+  strcpy(kopie, kEreignisA);
+  char* sp = strstr(kopie, "\"sig\": \"") + 8;
+  *sp = *sp == '0' ? '1' : '0';
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kopie, strlen(kopie), tmp, sizeof tmp));
+  // ID-Feld eines anderen Events eingesetzt (Signatur passt dann nicht mehr zur angegebenen ID)
+  strcpy(kopie, kEreignisA); tausche(kopie, kIdA, kIdB);
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kopie, strlen(kopie), tmp, sizeof tmp));
+  // tmp zu klein, Feld fehlt
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(kEreignisB, strlen(kEreignisB), tmp, 4));
+  const char* ohne = "{\"pubkey\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"created_at\":1,\"kind\":1,\"tags\":[],\"content\":\"\"}";
+  TEST_ASSERT_FALSE(bcon::nostr_event_pruefen(ohne, strlen(ohne), tmp, sizeof tmp));
+  // selbst gebaut (nostr_event_bauen) wird angenommen
+  uint8_t sk[32];
+  for (int i = 0; i < 32; ++i) sk[i] = (uint8_t)(i + 7);
+  NostrEvent e = eventA();
+  size_t n = bcon::nostr_event_bauen(sk, e, nullptr, kopie, sizeof kopie);
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_TRUE(bcon::nostr_event_pruefen(kopie, n, tmp, sizeof tmp, &k));
+  TEST_ASSERT_EQUAL_UINT32(4430u, k.kind);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_id_referenz);
@@ -141,5 +203,6 @@ int main(int, char**) {
   RUN_TEST(test_grenzen);
   RUN_TEST(test_text);
   RUN_TEST(test_id_json);
+  RUN_TEST(test_pruefen);
   return UNITY_END();
 }

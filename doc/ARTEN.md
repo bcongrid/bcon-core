@@ -50,6 +50,15 @@
 ## Keine Nostr-Arten (innere Typen im Mail-Blob)
 Die Inhaltsarten der Mail stehen **innen** im Blob (SPEZ bcon-mail §5) und sind keine Nostr-Arten: 14 Text, 4425 Sprachnachricht, 4426 Quittung „zugestellt“, 4427 Erreichbar-Anfrage/-Antwort. Die Nummern 4425–4427 werden deshalb **nicht** als Nostr-Arten vergeben, damit es keine Verwechslung gibt.
 
+## Fremd belegt (eigene Projekte außerhalb b:con) – nicht vergeben
+| Art | Name | Projekt | Stand |
+|---|---|---|---|
+| 4270 | Hell-Streifen (Rohwerte u8/base64, `t typorf`/`typorf-cb|afu`, nur mit Freigabe-Ton) | TypoRF (PC und ESP32) | öffentlich in Gebrauch seit 03.12.2026 (Prüfstreifen) |
+| 4271 | Ablesung eines Streifens (`e` = Streifen, Text von Hand) | TypoRF | vorläufig |
+| 4272 | QSL zu einem Streifen (`e`, `p`, rufname, rapport …) | TypoRF | vorläufig |
+| 4273 | Weiterleitungsbitte (nur Idee, nicht umgesetzt) | TypoRF | vorgemerkt |
+| 30270 | Lebenszeichen „hört mit“ (`d` = Frequenz, NIP-40 15 min) | TypoRF | in Gebrauch |
+
 ## Frei / nicht vergeben
 4431 (frei, bewusst, wegen 34431), 4437–4499.
 

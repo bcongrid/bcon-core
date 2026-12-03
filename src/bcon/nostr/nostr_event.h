@@ -55,4 +55,18 @@ size_t nostr_text(const char* s, char* out, size_t cap);
 // 32 Byte als 64 Hex-Zeichen (Kleinbuchstaben) plus Nullbyte.
 void nostr_hex32(const uint8_t b[32], char out[65]);
 
+// Kopfdaten eines geprueften Events.
+struct NostrKopf {
+  uint8_t id[32];
+  uint8_t pubkey[32];
+  uint32_t created_at;
+  uint32_t kind;
+};
+
+// Empfangenes Event-Objekt vollstaendig pruefen (03.12.2026, aus TypoRF nostr_lesen, dort am S3 mit fremden Relays
+// geprueft): ID nachrechnen (nostr_id_json), mit dem Feld "id" vergleichen, BIP-340-Signatur "sig" gegen "pubkey".
+// Schluessel-Reihenfolge und Leerzeichen im Objekt sind egal. tmp wie bei nostr_id_json. kopf darf nullptr sein.
+// false: Feld fehlt/kaputt, ID passt nicht oder Signatur falsch. Inhalt und Tags deutet der Aufrufer.
+bool nostr_event_pruefen(const char* json, size_t n, char* tmp, size_t tmp_cap, NostrKopf* kopf = nullptr);
+
 }  // namespace bcon

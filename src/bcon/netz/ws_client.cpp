@@ -3,6 +3,7 @@
 #include "ws.h"
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <string.h>
 
@@ -116,7 +117,10 @@ bool WsClient::open(const char* url, uint32_t timeout_ms) {
     close();
     return false;
   }
-  rx_ = static_cast<char*>(malloc(kRxCap + 1));
+  // Grosser Empfangspuffer (set_rx_cap) bevorzugt im PSRAM; ohne PSRAM (C3) im internen Heap. free() gibt beides frei.
+  rx_ = nullptr;
+  if (rx_cap_ > kRxCap) rx_ = static_cast<char*>(heap_caps_malloc(rx_cap_ + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!rx_) rx_ = static_cast<char*>(malloc(rx_cap_ + 1));
   if (!rx_) {
     close();
     return false;
@@ -140,10 +144,13 @@ bool WsClient::send_frame(uint8_t opcode, const uint8_t* p, size_t n) {
   h[k++] = 0x80 | opcode;
   if (n < 126) {
     h[k++] = 0x80 | static_cast<uint8_t>(n);
-  } else {
+  } else if (n <= 65535) {
     h[k++] = 0x80 | 126;
     h[k++] = static_cast<uint8_t>(n >> 8);
     h[k++] = static_cast<uint8_t>(n);
+  } else {  // 64-Bit-Laenge (RFC 6455 5.2), nur nach set_tx_max (03.12.2026)
+    h[k++] = 0x80 | 127;
+    for (int b = 7; b >= 0; --b) h[k++] = static_cast<uint8_t>(static_cast<uint64_t>(n) >> (8 * b));
   }
   uint8_t mask[4];
   esp_fill_random(mask, 4);
@@ -160,7 +167,7 @@ bool WsClient::send_frame(uint8_t opcode, const uint8_t* p, size_t n) {
 }
 
 bool WsClient::send_text(const char* p, size_t n) {
-  if (!open_ || n > 65535) return false;
+  if (!open_ || n > tx_max_) return false;
   bool ok = send_frame(0x1, reinterpret_cast<const uint8_t*>(p), n);
   if (!ok) open_ = false;
   return ok;
@@ -205,7 +212,7 @@ int WsClient::poll(uint32_t timeout_ms) {
       len = 0;
       for (int i = 0; i < 8; ++i) len = len << 8 | ext[i];
     }
-    if (len > 256 * 1024) {  // kein Relay schickt so etwas sinnvoll; verwerfen wuerde ewig dauern
+    if (len > (rx_cap_ > 256 * 1024 ? rx_cap_ : 256 * 1024)) {  // kein Relay schickt so etwas sinnvoll; verwerfen wuerde ewig dauern
       open_ = false;
       return -1;
     }
@@ -213,7 +220,7 @@ int WsClient::poll(uint32_t timeout_ms) {
     bool masked = h[1] & 0x80;
     if (masked && !read_exact(mask, 4, 3000)) return open_ = false, -1;
     // skip: Rest einer schon verworfenen Nachricht (sonst wuerde ein kleines Endstueck allein geliefert)
-    bool keep = (op == 0x8 || op == 0x9 || ((op == 0x1 || op == 0x0) && !skip)) && rx_len_ + len <= kRxCap;
+    bool keep = (op == 0x8 || op == 0x9 || ((op == 0x1 || op == 0x0) && !skip)) && rx_len_ + len <= rx_cap_;
     // Nutzdaten lesen (oder verwerfen)
     uint8_t tmp[128];
     uint64_t left = len;
@@ -221,6 +228,7 @@ int WsClient::poll(uint32_t timeout_ms) {
     while (left) {
       size_t m = left < sizeof tmp ? left : sizeof tmp;
       if (keep) {
+        m = left < 2048 ? left : 2048;   // direkt in den Empfangspuffer, grosse Nachrichten in groesseren Stuecken
         if (!read_exact(reinterpret_cast<uint8_t*>(rx_ + rx_len_), m, 5000)) return open_ = false, -1;
         rx_len_ += m;
       } else if (!read_exact(tmp, m, 5000) || millis() - t0 > timeout_ms + 10000) {

@@ -33,6 +33,12 @@ class WsClient {
   // Heap-Analyse M6: 4 kB statt 8 kB. Ein BBS-Event ist hoechstens ~2,5 kB JSON (content <= 1 kB,
   // Tags, id/pubkey/sig); Groesseres wird verworfen und in dropped gezaehlt.
   static constexpr size_t kRxCap = 4096;
+  // Grosse Ereignisse (03.12.2026, aus TypoRF, dort am S3 geprueft bis 225 kB): beide nur auf Wunsch, vor open().
+  // Empfangspuffer ueber kRxCap: im PSRAM, falls vorhanden, sonst im internen Heap (C3: klein halten!).
+  void set_rx_cap(size_t c) { rx_cap_ = c < kRxCap ? kRxCap : c; }
+  // Groesste ausgehende Textnachricht; ueber 65535 B mit 64-Bit-Laenge (RFC 6455 5.2). Vorgabe wie bisher.
+  void set_tx_max(size_t n) { tx_max_ = n; }
+  static constexpr size_t kTxMaxVorgabe = 65535;
 
  private:
   int raw_read(uint8_t* p, size_t n, uint32_t timeout_ms);
@@ -45,6 +51,8 @@ class WsClient {
   bool tls_on_ = false, open_ = false;
   char* rx_ = nullptr;
   size_t rx_len_ = 0;
+  size_t rx_cap_ = kRxCap;
+  size_t tx_max_ = kTxMaxVorgabe;
 };
 
 }  // namespace bcon

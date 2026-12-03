@@ -226,4 +226,38 @@ void nostr_hex32(const uint8_t b[32], char out[65]) {
   out[64] = 0;
 }
 
+namespace {
+// Hex-Zeichenkette (genau 2*n Zeichen in Anfuehrungszeichen) nach n Byte
+bool hexfeld(Slice v, uint8_t* out, size_t n) {
+  if (v.n != 2 * n + 2 || v.p[0] != '"' || v.p[v.n - 1] != '"') return false;
+  for (size_t i = 0; i < n; ++i) {
+    int a = hexwert(v.p[1 + 2 * i]), b = hexwert(v.p[2 + 2 * i]);
+    if (a < 0 || b < 0) return false;
+    out[i] = static_cast<uint8_t>(a << 4 | b);
+  }
+  return true;
+}
+}  // namespace
+
+bool nostr_event_pruefen(const char* json, size_t n, char* tmp, size_t tmp_cap, NostrKopf* kopf) {
+  Slice ev{json, n}, v;
+  uint8_t id[32], id_ang[32], pk[32], sig[64];
+  uint32_t created = 0, kind = 0;
+  if (!json_get(ev, "id", &v) || !hexfeld(v, id_ang, 32)) return false;
+  if (!json_get(ev, "pubkey", &v) || !hexfeld(v, pk, 32)) return false;
+  if (!json_get(ev, "sig", &v) || !hexfeld(v, sig, 64)) return false;
+  if (!json_get(ev, "created_at", &v) || !json_u32(v, &created)) return false;
+  if (!json_get(ev, "kind", &v) || !json_u32(v, &kind)) return false;
+  if (!nostr_id_json(json, n, tmp, tmp_cap, id)) return false;
+  if (memcmp(id, id_ang, 32) != 0) return false;
+  if (!schnorr_pruefen(pk, id, sig)) return false;
+  if (kopf) {
+    memcpy(kopf->id, id, 32);
+    memcpy(kopf->pubkey, pk, 32);
+    kopf->created_at = created;
+    kopf->kind = kind;
+  }
+  return true;
+}
+
 }  // namespace bcon
