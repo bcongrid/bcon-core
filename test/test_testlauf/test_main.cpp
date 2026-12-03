@@ -83,7 +83,7 @@ void test_annehmen_abgelehnt() {
   TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(start(1, kJetzt, 30, ""), false, kJetzt, mono, "DE1011"));  // nicht zugelassen
   TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(start(2, kJetzt - 11 * 60, 30, ""), true, kJetzt, mono, "DE1011"));  // zu alt
   TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(start(3, kJetzt + 120, 30, ""), true, kJetzt, mono, "DE1011"));  // zu weit voraus
-  TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(start(4, kJetzt, 30, "DE101"), true, kJetzt, mono, "DE1011"));  // andere Region
+  TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(start(4, kJetzt, 30, "DE201"), true, kJetzt, mono, "DE1011"));  // andere Region (DE201: bleibt bei der Veroeffentlichung gleich)
   Start lang = start(5, kJetzt, kDauerMaxMin, "");
   lang.dauer_min = kDauerMaxMin + 1;
   TEST_ASSERT_EQUAL(Testlauf::kAbgelehnt, tl.annehmen(lang, true, kJetzt, mono, ""));
