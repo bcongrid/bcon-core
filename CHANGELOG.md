@@ -1,6 +1,17 @@
 # Changelog bcon-core
 
 ## unveroeffentlicht
+- (in Arbeit, nicht committet: `hw/` speicher+task und `netz/wurzeln` – Geraetetest am C3 offen, Tafel Nr. 28)
+
+## core-v0.2.0 (03.12.2026)
+Erste Version seit core-v0.1.0 (07.10.2026); fasst alles Folgende zusammen. Alle Testgruppen am PC: `python tools/alle_tests.py`
+(MSVC/ASan, test_time nur POSIX). Geraete binden bisher den neuesten Stand per Symlink ein – ab jetzt bitte im Geraeteprojekt
+vermerken, mit welchem Tag/Commit zuletzt geprueft wurde.
+- **`krypto/schluessel` (03.12.2026):** Geraeteschluessel erzeugen und pruefen – gueltiger Bereich (0 < sk < n) und Plausibilitaet gegen eine kaputte Zufallsquelle (weniger als 16 verschiedene Bytewerte, Wiederholung mit Periode <= 8, gleichmaessiger Zaehler); `schluessel_erzeugen()` versucht hoechstens 8-mal und meldet sonst Fehler (nicht still weitermachen). Ablegen/Sichern bleibt beim Geraet. **`nostr/nip19`:** npub/nsec/note (bech32, BIP-173), Pruefsumme, Kennung, gemischte Schreibweise abgelehnt. test_schluessel 3/3 mit den Beispielen der NIP-19-Spezifikation (pub(nsec-Beispiel) = npub-Beispiel, gegen typorf.py gegengeprueft).
+- **`relay_kunde::auth_bauen` (NIP-42):** Antwort ["AUTH",{Art 22242, relay, challenge}] signiert bauen; Senden mit ws_client, Antwort mit `ok_abwarten`. test_relay_kunde 5/5 (Event wie ein Relay geprueft). Am Geraet gegen ein AUTH-Relay noch nicht gelaufen (Senden/OK-Warten selbst sind geprueft).
+- **`tools/alle_tests.py`:** alle Testgruppen auf einmal, Quellen aus den #include abgeleitet (secp256k1 bei schnorr, FlashDB bei store); vorher musste man sie je Test von Hand aufzaehlen.
+- **Nicht mehrfach aufrufbar** im Header markiert: pinnwand::Nachliefern, nostr_kompakt::kompakt_aus_json, improv::Geraet, wifi_reason_text, acme_client (statische Arbeitspuffer).
+- **README** auf den echten Stand (alle Bausteine, Tests, Einbinden, Kopien in eigenstaendigen Repos).
 - **`nostr/relay_kunde` (03.12.2026, Nutzerin: Empfehlung „ein Weg zu den Relays“):** Relay-Nachrichten zerlegen (EVENT/EOSE/OK/CLOSED/NOTICE/AUTH, beliebiger Leerraum, Escapes), OK-Meldung nach NIP-01 einordnen (angenommen / schon da / spaeter / anmelden / abgelehnt – was daraus folgt, entscheidet das Geraet), REQ bauen, Wartezeit mit Retry-After. Geraeteteil: `ok_abwarten`, `abfragen` (bis EOSE/CLOSED, Rueckruf je Event, danach CLOSE) auf offener Verbindung, `veroeffentlichen` einmalig. NIP-42 nur zerlegt, Anmelden bleibt beim Geraet. test_relay_kunde 4/4 (MSVC/ASan); am S3 (TypoRF) gegen Relay-Attrappe (OK mit Leerzeichen, 6 kB bis 225 kB, 318 kB ueber tx_max sauber abgewiesen) und 4 oeffentliche Relays (Lesen); fuer C3 uebersetzt (bsp_hw_probe). Anlass: Box, Funkbruecke, Relay und TypoRF hatten je eigene Fassungen, eine davon las OK mit Leerzeichen falsch.
 - **Aus TypoRF uebernommen (03.12.2026, Nutzerin: „alles, was fuer alle Boards ist“):**
   - `netz/ws_client`: `set_rx_cap()` (Empfangspuffer ueber 4 kB, im PSRAM falls vorhanden, sonst interner Heap) und `set_tx_max()` (ausgehend ueber 65535 B mit 64-Bit-Laenge nach RFC 6455). Beides nur auf Wunsch, Vorgaben unveraendert (4 kB / 65535 B). Lesen direkt in den Puffer in 2-kB-Stuecken. Sendepuffer bleibt 256 B (Stapel C3). Am ESP32-S3 (TypoRF, FNK0115) geprueft: Empfang fremder Ereignisse ueber 4 kB von oeffentlichen Relays; Senden 6 kB / 64 kB / 94 kB / 225 kB an ein pruefendes Relay (ID und Signatur dort gueltig). Nicht nativ testbar (Arduino).

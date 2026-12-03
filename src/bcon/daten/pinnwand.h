@@ -251,6 +251,8 @@ struct Lieferquelle {
   uint8_t hops_sync = 5;  // hops in gelieferten Rahmen (Box: TTL - 2, damit noch 2 Weiterleitungen gehen)
 };
 
+// NICHT MEHRFACH AUFRUFBAR (03.12.2026): loop() nutzt statische Arbeitspuffer (Text, Rahmen). Nur ein
+// Nachliefern-Objekt je Geraet und nur aus einem Task bedienen.
 class Nachliefern {
  public:
   static constexpr int kAuftraege = 2;   // je Auftrag eine Uhr-Kopie (641 B); RAM sparen (19.10.2026)

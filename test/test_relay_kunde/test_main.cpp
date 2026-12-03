@@ -3,6 +3,7 @@
 // gegen die Relay-Attrappe und oeffentliche Relays geprueft.
 #include <string.h>
 
+#include <bcon/nostr/nostr_event.h>
 #include <bcon/nostr/relay_kunde.h>
 #include <unity.h>
 
@@ -99,8 +100,33 @@ void test_req_und_wartezeit() {
   TEST_ASSERT_EQUAL_UINT32(3600000u, wartezeit_ms(1, 999999));
 }
 
+// NIP-42: AUTH-Antwort bauen und wie ein Relay pruefen (Signatur, Art, Tags)
+void test_auth() {
+  uint8_t sk[32], id[32];
+  for (int i = 0; i < 32; ++i) sk[i] = (uint8_t)(i * 7 + 3);
+  static char o[1024], tmp[256];
+  size_t n = auth_bauen(sk, "wss://relay.example/", "abc\"123", 1796300000, nullptr, o, sizeof o, id);
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_EQUAL(strlen(o), n);
+  TEST_ASSERT_EQUAL_MEMORY("[\"AUTH\",{", o, 9);
+  bcon::Slice el[3];
+  TEST_ASSERT_EQUAL(2, bcon::json_array(bcon::Slice{o, n}, el, 3));
+  TEST_ASSERT_TRUE(el[0].eq("AUTH"));
+  bcon::NostrKopf k;
+  TEST_ASSERT_TRUE(bcon::nostr_event_pruefen(el[1].p, el[1].n, tmp, sizeof tmp, &k));
+  TEST_ASSERT_EQUAL_UINT32(22242u, k.kind);
+  TEST_ASSERT_EQUAL_UINT32(1796300000u, k.created_at);
+  TEST_ASSERT_EQUAL_MEMORY(id, k.id, 32);
+  TEST_ASSERT_NOT_NULL(strstr(o, "[\"relay\",\"wss://relay.example/\"]"));
+  TEST_ASSERT_NOT_NULL(strstr(o, "[\"challenge\",\"abc\\\"123\"]"));   // maskiert nach NIP-01
+  TEST_ASSERT_EQUAL(0, (int)auth_bauen(sk, "wss://r/", "c", 1, nullptr, o, 100));   // Puffer zu klein
+  uint8_t null32[32] = {};
+  TEST_ASSERT_EQUAL(0, (int)auth_bauen(null32, "wss://r/", "c", 1, nullptr, o, sizeof o));   // ungueltiger Schluessel
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_auth);
   RUN_TEST(test_ok);
   RUN_TEST(test_event_eose_closed_notice_auth);
   RUN_TEST(test_einordnen);

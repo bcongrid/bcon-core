@@ -48,6 +48,13 @@ size_t req_bauen(const char* sub, const char* const* filter, int n_filter, char*
 // Wartezeit vor Versuch v (1, 2, …): Retry-After hat Vorrang, sonst 2 s * v, hoechstens 60 s.
 uint32_t wartezeit_ms(int versuch, uint32_t retry_after_s);
 
+// NIP-42: Antwort auf ["AUTH","<challenge>"] bauen: ["AUTH",{Art 22242, Tags relay + challenge}], signiert mit sk.
+// relay_url wie verbunden (z. B. "wss://relay.example/"), jetzt = Unixzeit, aux32 Hilfszufall (darf nullptr sein).
+// id_out (32 B, darf nullptr sein) fuer ok_abwarten. Liefert die Laenge (mit Nullbyte abgeschlossen) oder 0.
+// Senden: ws.send_text(out, n), dann ok_abwarten(ws, <id hex>, …).
+size_t auth_bauen(const uint8_t sk[32], const char* relay_url, const char* challenge, uint32_t jetzt,
+                  const uint8_t* aux32, char* out, size_t cap, uint8_t* id_out = nullptr);
+
 }  // namespace relay
 }  // namespace bcon
 

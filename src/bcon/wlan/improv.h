@@ -99,6 +99,8 @@ struct Rueckrufe {
   uint32_t zeitlimit_ms = 30000;         // Verbindungsversuch
 };
 
+// NICHT MEHRFACH AUFRUFBAR (03.12.2026): sende_ergebnis() nutzt einen statischen Paketpuffer – ein Objekt,
+// ein Task (die serielle Konsole).
 class Geraet {
  public:
   void begin(const Rueckrufe& r) { r_ = r; }

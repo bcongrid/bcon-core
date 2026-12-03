@@ -17,6 +17,7 @@ namespace bcon {
 constexpr uint8_t kKompaktVersion = 1;
 
 // JSON-Event-Objekt (z. B. aus ["EVENT",sub,{...}]) -> kompakt. Liefert die Laenge oder 0 (kaputt, zu gross).
+// NICHT MEHRFACH AUFRUFBAR (03.12.2026): statische Arbeitspuffer (Tags, Wert) – nur aus einem Task aufrufen.
 size_t kompakt_aus_json(const char* json, size_t n, uint8_t* out, size_t cap);
 
 // kompakt -> kanonisches Event-Objekt {"id":..,"pubkey":..,"created_at":..,"kind":..,"tags":..,"content":..,"sig":..}

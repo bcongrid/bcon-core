@@ -22,6 +22,7 @@ void wifi_country_de();
 void wifi_reason_track();
 uint8_t wifi_reason_code();             // 0 = keiner seit dem letzten Verbinden
 const char* wifi_reason();              // Klartext zum letzten Grund ("" = keiner)
+// Rueckgabe bei unbekanntem Code: statischer Puffer, gilt bis zum naechsten Aufruf (nicht mehrfach aufrufbar).
 const char* wifi_reason_text(uint8_t code);
 uint32_t wifi_disconnects();            // Trennungen seit Start (ohne eigenes Verlassen)
 

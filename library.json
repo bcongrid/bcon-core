@@ -1,6 +1,6 @@
 {
   "name": "bcon_core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Gemeinsamer Kern der bcon-Projekte: Datenablage auf FlashDB (TopicLog, Kv, FpTable), JSON-Leser json_lite, DM-Zerleger, BIP-340-Schnorr und ECDH (libsecp256k1), ChaCha20-Poly1305, HMAC/HKDF, NIP-44",
   "license": "Apache-2.0",
   "platforms": "*",

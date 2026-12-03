@@ -1,4 +1,5 @@
 #include "relay_kunde.h"
+#include "nostr_event.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -88,6 +89,24 @@ size_t req_bauen(const char* sub, const char* const* filter, int n_filter, char*
   out[o++] = ']';
   out[o] = 0;
   return (size_t)o;
+}
+
+size_t auth_bauen(const uint8_t sk[32], const char* relay_url, const char* challenge, uint32_t jetzt,
+                  const uint8_t* aux32, char* out, size_t cap, uint8_t* id_out) {
+  if (!sk || !relay_url || !challenge || !out || cap < 12) return 0;
+  NostrTag t[2] = {{{"relay", relay_url, nullptr, nullptr}, 2}, {{"challenge", challenge, nullptr, nullptr}, 2}};
+  NostrEvent e;
+  e.created_at = jetzt;
+  e.kind = 22242;
+  e.tags = t;
+  e.ntags = 2;
+  e.content = "";
+  memcpy(out, "[\"AUTH\",", 8);
+  size_t n = nostr_event_bauen(sk, e, aux32, out + 8, cap - 10, id_out);
+  if (!n) return 0;
+  out[8 + n] = ']';
+  out[9 + n] = 0;
+  return 9 + n;
 }
 
 uint32_t wartezeit_ms(int versuch, uint32_t retry_after_s) {

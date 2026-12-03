@@ -2,6 +2,9 @@
 // (bcon-mesh acme_geraet.*) und Relay (bcon-relay acme_relay.*) zusammengefuehrt. Portabler Teil (JWS, Antworten,
 // SAN, Zeit, Regeln): acme.h. Nur ESP-IDF/FreeRTOS + mbedTLS, kein Arduino.
 //
+// NICHT MEHRFACH AUFRUFBAR (03.12.2026): Kontoschluessel, CSR und Schluessel-PEM liegen in statischen Puffern;
+// der ACME-Ablauf laeuft in genau einem Task (so in Funkbruecke und Relay).
+//
 // Let's Encrypt, Profil "shortlived" (160 h), HTTP-01 ueber Port 80 des eigenen Servers, fuer die Adresse nach
 // aussen (aussen.h). Ohne Zustimmung der Betreiberin zu den Let's-Encrypt-Bedingungen passiert nichts. Umgebung
 // "staging" ist voreingestellt, "produktiv" stellt die Betreiberin um. Neu bestellen, wenn kein passendes Zertifikat
